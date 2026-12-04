@@ -1,0 +1,14 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.qdrant/
+*.egg-info/
+build/
+ui/.web/
+ui/.states/
+ui/assets/external/
+.idea/

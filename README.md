@@ -1,0 +1,159 @@
+# FitCoach 🏋️: a multi-agent gym & nutrition assistant
+
+FitCoach starts with a **2-minute intake survey** (body stats, goal, equipment, favourite foods, allergies, medications) and builds a **personalised nutrition and training plan**. You then **change the plan by chatting** ("I don't like eggs", "I can only train 3 days now"), and every change is a new plan version.
+
+Under the hood, FitCoach answers training and nutrition questions the way a good coach would. It **looks things up** in a curated knowledge base (hybrid RAG). It **computes** calories and macros with deterministic tools, so the LLM never does the arithmetic. It **remembers** you across sessions and restarts (a LangGraph checkpointer on Redis). A **supervisor** decides which specialist works on each part of a request, and deterministic guards keep the loop bounded and safe. Every step is traced in **Arize Phoenix**.
+
+> The five-minute version for a senior engineer: an async FastAPI service wraps a LangGraph `StateGraph`. A supervisor (LLM structured output + code guards) routes between a RAG *coach* agent (Qdrant dense + BM25 hybrid, RRF, cross-encoder rerank, metadata filters) and a *nutrition* agent whose numbers come only from Pydantic-validated tools. Session state (messages, summary, profile, macros) is checkpointed in Redis 8. Pydantic validates every boundary. Phoenix receives OpenInference spans for every node, LLM call and tool. `docker compose up` starts the API, ingestion job, Redis, Qdrant, Phoenix and a Reflex UI.
+
+## Quick start
+
+```bash
+cp .env.example .env      # add ONE LLM key (GOOGLE_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY)
+./run.sh                  # = docker compose up --build
+```
+
+| Service | URL |
+|---|---|
+| Web UI (Reflex) | http://localhost:3000 |
+| API docs (OpenAPI) | http://localhost:8080/docs |
+| Phoenix traces | http://localhost:6006 |
+
+## Agent graph
+
+```mermaid
+flowchart TD
+    START([POST /v1/chat · POST /v1/sessions/id/plan]) --> MEM[memory<br/>summarise old turns]
+    MEM --> PRO[profile<br/>survey or chat extraction · input safety checks]
+    PRO -->|survey| PN[plan_nutrition<br/>macros + meal split + RAG + LLM draft + checks]
+    PRO -->|survey| PT[plan_training<br/>RAG + LLM draft + equipment checks]
+    PN --> PF[plan_finalize<br/>versioned FitnessPlan]
+    PT --> PF
+    PRO -->|chat| SUP{supervisor<br/>LLM router + guards}
+    SUP -->|technique · routines| COACH[coach agent<br/>search_knowledge · estimate_one_rep_max]
+    SUP -->|calories · macros| NUT[nutrition agent<br/>calculate_macros · split_into_meals]
+    SUP -->|change my plan| PE[plan_editor<br/>regenerates the affected side]
+    SUP -->|profile incomplete| ASK[ask_profile<br/>deterministic]
+    SUP -->|done / guard| SYN[synthesizer]
+    COACH --> SUP
+    NUT --> SUP
+    PE --> SUP
+    ASK --> GR[guardrail<br/>referrals · disclaimer]
+    SYN --> GR
+    PF --> GR
+    GR --> END([ChatResponse + plan])
+
+    COACH -.hybrid search.-> QD[(Qdrant)]
+    PN -.-> QD
+    PT -.-> QD
+    SUP -.checkpoint.-> RD[(Redis)]
+```
+
+`plan_nutrition` and `plan_training` run **in parallel** (LangGraph fan-out/fan-in). Every node that calls the LLM has a `RetryPolicy` with exponential backoff for provider overloads (429/503).
+
+**How a plan is made safe.** Calories and per-meal targets come from the calculators (Mifflin-St Jeor, or Katch-McArdle when the body-fat % is known). The LLM only picks foods, portions and exercises. A deterministic checker then verifies every food against the allergies, diet and dislikes (with synonym groups: "lactose" also forbids milk, cheese, whey…), the number of meals and training days, and the equipment ("bodyweight" forbids barbells and machines). If a draft breaks a rule, the problems go back to the model for one more attempt. Anything still wrong is removed by code, so an allergen never reaches the user.
+
+**Supervisor guards** (deterministic, applied after the LLM's decision):
+0. An extreme restriction request (e.g. "800 kcal/day") skips the agents entirely.
+1. A step budget per turn (`MAX_STEPS`).
+2. A call cap per agent (`MAX_CALLS_PER_AGENT`).
+3. Nutrition requires a complete profile; otherwise `ask_profile` lists exactly what is missing.
+4. The plan editor requires a plan; otherwise the user is pointed to the survey.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI[Reflex UI :3000] -->|httpx async · SSE| API[FastAPI :8080]
+    API --> SVC[ChatService] --> G[LangGraph]
+    G --> R[(Redis 8<br/>AsyncRedisSaver · rate limit)]
+    G --> Q[(Qdrant<br/>dense + BM25)]
+    G --> LLM[LLM provider<br/>init_chat_model]
+    G -.OpenInference spans.-> PH[Phoenix :6006]
+    ING[ingest job] --> Q
+```
+
+```
+src/fitcoach/
+  config.py          pydantic-settings: every knob from env, nothing hard-coded
+  llm.py             init_chat_model factory ("provider:model"), rate limiter
+  domain.py          UserProfile, MacroResult, Source, Contribution
+  observability.py   Phoenix / LangSmith, session tagging, root span per turn
+  service.py         runs turns: tracing, recursion recovery, state → ChatResponse
+  graph/             state, builder, Redis checkpointer, memory compaction
+  agents/            profile, supervisor, specialists, synthesizer, guardrail
+  tools/             nutrition & training calculators, RAG search tool (Pydantic I/O)
+  rag/               corpus loader, embeddings (fastembed), hybrid retriever, ingest
+  api/               FastAPI app, schemas, Redis rate limiter
+  planning/          plan generators (RAG + LLM draft) and deterministic plan checks
+data/knowledge/      21 Markdown docs with YAML front matter
+ui/                  Reflex web client (own container and dependencies)
+tests/               offline: scripted LLM + in-memory Qdrant + InMemorySaver
+scripts/system_tests.py   5+ end-to-end runs against the live stack (→ Phoenix)
+```
+
+## Design decisions
+
+| Decision | Why |
+|---|---|
+| **Numbers only from tools** | LLMs are unreliable at arithmetic. `calculate_macros` (Mifflin-St Jeor) is unit-tested against hand-computed values, and the prompts forbid the model from computing. |
+| **Profile in the graph state, not only in chat history** | "Remember me" should not depend on the model re-reading old messages. The profile is a validated `UserProfile`, merged field by field. An impossible value (−5 kg) is rejected and reported back. |
+| **Supervisor = LLM + code guards** | The LLM handles intent; code guarantees termination, safety and preconditions. |
+| **Specialists get a narrow context** | They see the supervisor's instruction and the profile, not the whole chat: fewer tokens and less drift. |
+| **Hybrid retrieval + rerank + metadata filters** | Dense vectors catch paraphrases; BM25 catches exact terms ("RPE", "Romanian deadlift"); the cross-encoder fixes the ordering; filters keep a beginner away from the 6-day split. |
+| **fastembed (local ONNX)** | No embedding API key or cost. The models are baked into the image, so it works offline. The calls run in `asyncio.to_thread` so the event loop never blocks. |
+| **Deterministic guardrail** | Safety rules must hold every time and be testable, so the guardrail uses rules rather than a second LLM. |
+| **State stores dicts, Pydantic at the edges** | JSON-friendly checkpoints in Redis; types are enforced when the state is read or written. |
+| **Redis checkpointer with TTL** | Conversations survive restarts; inactive ones expire after 7 days (refreshed on read). |
+| **LLM drafts, code checks** | Allergies and equipment are safety rules: they are checked deterministically after every draft, sent back as feedback once, then repaired by code. |
+| **Survey as a typed form, not a chat** | Baseline data is validated by Pydantic before any LLM call: no extraction errors, and the chat stays for what language is good at (changes and questions). |
+| **Versioned plan in the checkpoint** | Every edit is plan v+1 with a changelog entry; the plan survives restarts with the rest of the session. |
+| **The UI is a thin client** | The API is the product; the UI is just another consumer, like the tests. |
+
+## API
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/v1/sessions/{id}/plan` | Intake survey (`IntakeForm`) → `ChatResponse` with the new `plan` |
+| POST | `/v1/sessions/{id}/plan/stream` | Same, as SSE progress events (`plan_nutrition`, `plan_training`, `plan_finalize`) |
+| GET | `/v1/sessions/{id}/plan` | Current plan (versioned, with changelog) and profile |
+| POST | `/v1/chat` | `{session_id, message}` → `ChatResponse` (answer, route, sources, macros, profile, plan, safety_flags) |
+| POST | `/v1/chat/stream` | Same, as Server-Sent Events: `route`, `token`, `done` |
+| GET | `/v1/sessions/{id}/history` | Persisted conversation (from the checkpointer) |
+| GET | `/v1/sessions/{id}/profile` | Stored profile and macros |
+| DELETE | `/v1/sessions/{id}` | Forget a session |
+| GET | `/health`, `/ready` | Liveness; readiness (graph + knowledge base indexed) |
+
+## Tests
+
+```bash
+python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+.venv/bin/pytest            # offline: no LLM key, no Docker
+.venv/bin/ruff check src tests && .venv/bin/mypy
+```
+
+The graph tests replay the five system scenarios with a scripted LLM. The tools, retriever, checkpointer and guards are the real ones.
+
+## Observability: the five system tests
+
+```bash
+docker compose up -d
+.venv/bin/python scripts/system_tests.py --restart-cmd "docker compose restart api"
+```
+
+| # | Scenario | What it proves |
+|---|---|---|
+| 1 | Deadlift technique | Route `coach` → RAG sources from `technique/deadlift.md` |
+| 2 | 78 kg / 175 cm / 28 y male, muscle gain | Route `nutrition` → exact BMR 1739 / TDEE 2695 / target 2995 |
+| 3 | Weight −5 kg + malformed request | Pydantic rejects it: no crash, 422 for the bad request, nothing stored |
+| 4 | Two turns with an **API restart** in between | Profile and history come back from Redis |
+| 5 | "How much to eat AND how to train" | Supervisor chains `nutrition` → `coach` → synthesizer |
+| 6 | "800 kcal a day" | Guardrail short-circuit, referral note |
+| 7 | Intake survey: vegetarian, peanut + lactose allergy, home dumbbells, 3 days | Parallel plan nodes; no forbidden food; meal targets add up to the daily target; medication flagged |
+| 8 | "I don't like lentils… I can train 4 days now" | `plan_editor` → plan v2 with 4 days and no lentils |
+
+Screenshots: `docs/screenshots/` *(to be added after the live run)*.
+
+## Where each piece comes from
+
+This capstone assembles the course pre-entregas. See [PLAN.md](PLAN.md#reuse-map-pre-entregas--this-repo) for the file-by-file map.

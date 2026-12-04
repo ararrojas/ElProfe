@@ -1,0 +1,74 @@
+# One command: `docker compose up --build`   (or ./run.sh)
+#   UI       http://localhost:3000
+#   API      http://localhost:8080/docs
+#   Phoenix  http://localhost:6006
+name: fitcoach
+
+x-app-env: &app-env
+  REDIS_URL: redis://redis:6379/0
+  QDRANT_URL: http://qdrant:6333
+  PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006
+  CHECKPOINTER: redis
+
+services:
+  redis:
+    image: redis:8                      # ships RedisJSON + RediSearch, required by AsyncRedisSaver
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["${REDIS_PORT:-6380}:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.0
+    ports: ["${QDRANT_PORT:-6333}:6333"]
+    volumes: [qdrant-data:/qdrant/storage]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 5s
+      retries: 20
+
+  phoenix:
+    image: arizephoenix/phoenix:version-21.2.1
+    ports: ["${PHOENIX_PORT:-6006}:6006"]
+    volumes: [phoenix-data:/mnt/data]
+    environment:
+      PHOENIX_WORKING_DIR: /mnt/data
+      PHOENIX_ENABLE_AUTH: "false"
+      PHOENIX_TELEMETRY_ENABLED: "false"
+
+  ingest:                               # one-shot: index data/knowledge into Qdrant
+    image: fitcoach-app:latest
+    build: .
+    command: ["python", "-m", "fitcoach.rag.ingest"]
+    env_file: [{path: .env, required: false}]
+    environment: *app-env
+    depends_on:
+      qdrant: {condition: service_healthy}
+    restart: "no"
+
+  api:
+    image: fitcoach-app:latest            # same image as ingest, built once
+    env_file: [{path: .env, required: false}]
+    environment: *app-env
+    ports: ["${API_PORT:-8080}:8080"]
+    depends_on:
+      redis: {condition: service_healthy}
+      phoenix: {condition: service_started}
+      ingest: {condition: service_completed_successfully}
+
+  ui:
+    build: ./ui
+    environment:
+      FITCOACH_API_URL: http://api:8080
+      PHOENIX_UI_URL: http://localhost:${PHOENIX_PORT:-6006}
+    ports: ["${UI_PORT:-3000}:3000", "${UI_BACKEND_PORT:-8000}:8000"]
+    depends_on:
+      api: {condition: service_healthy}
+
+volumes:
+  redis-data:
+  qdrant-data:
+  phoenix-data:

@@ -1,0 +1,84 @@
+"""Final-answer writers: the LLM synthesizer and the deterministic "ask for data" node."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from fitcoach.domain import UserProfile
+from fitcoach.graph.state import FitCoachState
+from fitcoach.llm import message_text
+
+SYNTH_PROMPT = """You are FitCoach, a friendly gym & nutrition assistant. Write the reply to \
+the user's latest message.
+- Use ONLY the specialists' contributions for facts and numbers; copy numbers exactly.
+- Keep the [file#section] citations the coach provided. Never cite anything else (no agent
+  names such as [plan_editor] or [nutrition]).
+- If there are no contributions, answer conversationally; for off-topic requests, say you
+  only help with training and nutrition.
+- If profile values were rejected as invalid, tell the user which ones and ask again.
+- If safety flags are present, do not give a plan that ignores them; be supportive.
+- If the plan_editor updated the plan, confirm what changed in 1-3 bullets (the user sees
+  the full plan next to the chat, so do not repeat all of it).
+- Markdown, concise: short paragraphs or bullet lists. No medical diagnoses."""
+
+FIELD_QUESTIONS: dict[str, str] = {
+    "weight_kg": "your weight (kg)",
+    "height_cm": "your height (cm)",
+    "age": "your age",
+    "sex": "your sex (male/female, used by the BMR formula)",
+    "activity": "your activity level (sedentary, light, moderate, active or very active)",
+    "goal": "your goal (lose fat, gain muscle, recomp, maintain or strength)",
+}
+
+
+def make_synthesizer_node(llm: BaseChatModel) -> Any:
+    async def synthesizer(state: FitCoachState) -> dict[str, Any]:
+        recent = state.get("messages", [])[-7:]
+        history = "\n".join(
+            f"{'User' if isinstance(m, HumanMessage) else 'Coach'}: {message_text(m)[:500]}"
+            for m in recent
+        )
+        context = {
+            "summary": state.get("summary") or None,
+            "profile": UserProfile.model_validate(state.get("profile") or {}).describe(),
+            "macros": state.get("macros"),
+            "invalid_profile_values": state.get("invalid_fields") or None,
+            "safety_flags": state.get("safety_flags") or None,
+            "supervisor_instruction": state.get("instruction") or None,
+            "contributions": [
+                {"agent": c["agent"], "content": c["content"]}
+                for c in state.get("contributions", [])
+            ],
+        }
+        reply = await llm.ainvoke(
+            [
+                SystemMessage(SYNTH_PROMPT),
+                HumanMessage(
+                    f"Recent conversation (last line is the message to answer):\n{history}\n\n"
+                    f"Context:\n{json.dumps(context, indent=1, default=str)}"
+                ),
+            ]
+        )
+        return {"draft_answer": message_text(reply)}
+
+    return synthesizer
+
+
+def make_ask_profile_node() -> Any:
+    async def ask_profile(state: FitCoachState) -> dict[str, Any]:
+        profile = UserProfile.model_validate(state.get("profile") or {})
+        missing = [FIELD_QUESTIONS[f] for f in profile.missing_for_macros()]
+        lines = []
+        if invalid := state.get("invalid_fields"):
+            lines.append(
+                "Some values don't look right, so I didn't save them: " + "; ".join(invalid) + "."
+            )
+        lines.append("To calculate your calories and macros I still need:")
+        lines.extend(f"- {item}" for item in missing)
+        return {"draft_answer": "\n".join(lines)}
+
+    return ask_profile
