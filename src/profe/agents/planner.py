@@ -286,9 +286,18 @@ def make_plan_editor_node(
         schedule_moved = bool(
             profile.days_per_week and profile.days_per_week != len(plan.training.days)
         )
+        user_text = last_user_text(state)
+        current_kcal = {m.name.lower(): m.kcal for m in plan.nutrition.meals}
+        # Without a number from the user, a treat only ever makes a meal bigger: a default
+        # like "pizza ≈ 800 kcal" must not shrink an 884 kcal dinner on a high-calorie plan.
+        gave_number = bool(re.search(r"\b\d{3,4}\s*(?:k?cals?)?\b", user_text))
         fixed = (
-            {m.meal: m.kcal for m in scope.meal_kcal}
-            or treat_meal_kcal(last_user_text(state), plan, scope.meals)
+            {
+                m.meal: m.kcal
+                for m in scope.meal_kcal
+                if gave_number or m.kcal > current_kcal.get(m.meal.lower(), 0)
+            }
+            or treat_meal_kcal(user_text, plan, scope.meals)
             or None
         )
         redo_nutrition = scope.nutrition or bool(numbers_moved) or bool(fixed)
