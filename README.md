@@ -4,22 +4,140 @@ FitCoach starts with a **2-minute intake survey** (body stats, goal, equipment, 
 
 Under the hood, FitCoach answers training and nutrition questions the way a good coach would. It **looks things up** in a curated knowledge base (hybrid RAG). It **computes** calories and macros with deterministic tools, so the LLM never does the arithmetic. It **remembers** you across sessions and restarts (a LangGraph checkpointer on Redis). A **supervisor** decides which specialist works on each part of a request, and deterministic guards keep the loop bounded and safe. Every step is traced in **Arize Phoenix**.
 
-> The five-minute version for a senior engineer: an async FastAPI service wraps a LangGraph `StateGraph`. A supervisor (LLM structured output + code guards) routes between a RAG *coach* agent (Qdrant dense + BM25 hybrid, RRF, cross-encoder rerank, metadata filters) and a *nutrition* agent whose numbers come only from Pydantic-validated tools. Session state (messages, summary, profile, macros) is checkpointed in Redis 8. Pydantic validates every boundary. Phoenix receives OpenInference spans for every node, LLM call and tool. `docker compose up` starts the API, ingestion job, Redis, Qdrant, Phoenix and a Reflex UI.
+> The five-minute version for a senior engineer: an async FastAPI service wraps a LangGraph `StateGraph`. A supervisor (LLM structured output + code guards) routes between a RAG *coach* agent (Qdrant dense + BM25 hybrid, RRF, cross-encoder rerank, metadata filters) and a *nutrition* agent whose numbers come only from Pydantic-validated tools. Session state (messages, summary, profile, macros) is checkpointed in Redis 8. Pydantic validates every boundary. Phoenix receives OpenInference spans for every node, LLM call and tool. `./run.sh` starts the API, ingestion job, Redis, Qdrant, Phoenix and a Reflex UI.
 
-## Quick start
+## Getting started
+
+### 1. Prerequisites
+
+- **Docker Desktop** (or Docker Engine + Compose v2), running, with about 4 GB of free RAM.
+- **One LLM API key**. Gemini is the default and has a free tier: create a key at
+  [Google AI Studio](https://aistudio.google.com/apikey). An Anthropic or OpenAI key also works.
+- **Python 3.12** only if you want to run the tests or the system-test script on your machine.
+
+Ports used: `3000` (UI), `8080` (API), `6006` (Phoenix), `6333` (Qdrant), `6380` (Redis).
+
+### 2. Configure the environment
 
 ```bash
-cp .env.example .env      # add ONE LLM key (GOOGLE_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY)
-./run.sh                  # = docker compose up --build
+git clone https://github.com/ararrojas/fitcoach.git fitcoach && cd fitcoach
+cp .env.example .env
 ```
 
-On a free tier (e.g. Gemini), set `LLM_RPM` in `.env` (e.g. `LLM_RPM=8`) to cap requests per minute. One chat turn makes several LLM calls, so a capped turn takes 30–90 s. Provider overloads (429/503) are retried automatically.
+Open `.env` and fill in **one** key. Everything else has working defaults:
 
-| Service | URL |
+```dotenv
+LLM_MODEL=google_genai:gemini-3.5-flash-lite
+GOOGLE_API_KEY=your-key-here
+```
+
+To use another provider, change both lines, for example
+`LLM_MODEL=anthropic:claude-haiku-5-5` with `ANTHROPIC_API_KEY=...`.
+`.env` is git-ignored: never commit it.
+
+On a free tier (e.g. Gemini), also set `LLM_RPM=8` to cap requests per minute. One chat turn
+makes several LLM calls, so a capped turn takes 30–90 s. Provider overloads (429/503) are
+retried automatically.
+
+### 3. Start everything (one command)
+
+```bash
+./run.sh
+```
+
+`run.sh` checks that `.env` has a key, then runs `docker compose up --build`. The first run
+takes a few minutes (it builds the images and bakes the embedding models into them); later
+runs start in seconds. What starts, in order:
+
+1. `redis` (checkpoints + rate limit), `qdrant` (vector store), `phoenix` (traces)
+2. `ingest`: a one-off job that indexes the 21 knowledge documents into Qdrant, then exits
+3. `api`: the FastAPI + LangGraph service (waits for `ingest` to succeed)
+4. `ui`: the Reflex web app
+
+`run.sh` stays in the foreground and streams the logs (`Ctrl+C` stops everything). To run
+it in the background instead: `./run.sh -d`.
+
+### 4. Check that it is ready
+
+```bash
+curl -s localhost:8080/ready
+```
+
+You want `"status":"ready"` with `"graph":true` and `"knowledge_base":true`.
+
+### 5. Use it
+
+| Service | URL | What for |
+|---|---|---|
+| Web UI | http://localhost:3000 | Take the survey, see your plan, chat to change it |
+| API docs | http://localhost:8080/docs | Try every endpoint (OpenAPI / Swagger) |
+| Phoenix | http://localhost:6006 | Traces of every node, LLM call and tool, grouped by session |
+
+The flow: **survey (5 steps) → "Build my plan" → plan dashboard + chat**. Ask for changes in
+the chat ("I don't like eggs", "I can only train 3 days now") and the plan becomes v2, v3…
+Your session id lives in the browser, so reloading the page (or restarting the API) brings
+the plan back. Use the ↺ button in the header to start over.
+
+### 6. Everyday commands
+
+```bash
+docker compose ps                      # what is running
+docker compose logs -f api             # follow the API logs
+docker compose restart api             # restart the API (sessions survive: they are in Redis)
+docker compose up -d --build api ui    # rebuild after changing the code
+docker compose run --rm ingest         # re-index after editing data/knowledge/
+docker compose down                    # stop everything, keep the data
+docker compose down -v                 # stop and delete all data (sessions, index, traces)
+```
+
+### 7. Run the tests (optional, Python 3.12)
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+.venv/bin/pytest                                    # offline: no key, no Docker needed
+.venv/bin/ruff check src tests && .venv/bin/mypy    # lint + strict types
+```
+
+With the stack running, the live end-to-end scenarios (real LLM, recorded in Phoenix):
+
+```bash
+.venv/bin/python scripts/system_tests.py --restart-cmd "docker compose restart api"
+```
+
+### 8. Develop without rebuilding images (optional)
+
+Keep only the infrastructure in Docker and run the API and the UI on your machine with
+hot reload:
+
+```bash
+docker compose stop api ui                       # free ports 8080 and 3000
+docker compose up -d redis qdrant phoenix
+.venv/bin/python -m fitcoach.rag.ingest          # index the knowledge base (first time)
+.venv/bin/uvicorn fitcoach.api.main:app --reload --port 8080
+```
+
+In a second terminal, the UI (it has its own virtualenv):
+
+```bash
+cd ui
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+FITCOACH_API_URL=http://localhost:8080 UI_PUBLIC_URL=http://localhost:8001 \
+  .venv/bin/reflex run --frontend-port 3000 --backend-port 8001
+```
+
+The first local run downloads the embedding models (about 150 MB) into your cache.
+
+### Troubleshooting
+
+| Symptom | Fix |
 |---|---|
-| Web UI (Reflex) | http://localhost:3000 |
-| API docs (OpenAPI) | http://localhost:8080/docs |
-| Phoenix traces | http://localhost:6006 |
+| `run.sh` says *No LLM API key found* | Put your key in `.env` (no spaces around `=`), then run it again. |
+| The chat says *The AI provider is overloaded* | The provider returned 503/429 even after the automatic retries. Wait a minute and resend, or switch `LLM_MODEL`. |
+| `port is already allocated` | Another app uses one of the ports above. Stop it, or change the left side of the port mapping in `docker-compose.yml`. |
+| `/ready` says `degraded` with `knowledge_base: false` | The index is missing: `docker compose run --rm ingest`. |
+| The UI shows *API not reachable* | `docker compose ps` and `docker compose logs api`: usually the API failed at startup because the key is missing or invalid. |
+| You changed code but nothing changed | Rebuild: `docker compose up -d --build api ui`. |
 
 ## Agent graph
 
@@ -130,11 +248,7 @@ scripts/system_tests.py   5+ end-to-end runs against the live stack (→ Phoenix
 
 ## Tests
 
-```bash
-python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"
-.venv/bin/pytest            # offline: no LLM key, no Docker
-.venv/bin/ruff check src tests && .venv/bin/mypy
-```
+How to run them: see [Getting started → Run the tests](#7-run-the-tests-optional-python-312).
 
 54 offline tests (1 more, the Redis integration test, runs with `REDIS_TEST_URL`). The graph tests replay the system scenarios with a scripted LLM; the tools, retriever, checkpointer and guards are the real ones.
 
