@@ -297,6 +297,18 @@ Scenario 4: the same session before and after `docker compose restart api`. The 
 
 ![Session across an API restart](docs/screenshots/phoenix-session-restart.png)
 
+### Knowledge base in Qdrant
+
+The ingest job splits the 21 Markdown documents by heading into 78 chunks. Each one is a Qdrant point with two named vectors: `dense` (384 dimensions, `BAAI/bge-small-en-v1.5`, for meaning) and `bm25` (sparse, for exact terms such as "RPE"). Its payload holds the source `file`, `section` and `title`, used for the citations, and the metadata used by the search filters: `category`, `level` and `exercises`. Browse it at http://localhost:6333/dashboard.
+
+| Nutrition chunks: available to every level | Training chunk: hypertrophy rep ranges |
+|---|---|
+| ![Qdrant nutrition points](docs/screenshots/qdrant-point-nutrition.png) | ![Qdrant training points](docs/screenshots/qdrant-point-training.png) |
+| **Technique chunk: squat common mistakes** | **Routine chunk: tagged `intermediate` with its exercises** |
+| ![Qdrant technique point](docs/screenshots/qdrant-point-technique.png) | ![Qdrant routine point](docs/screenshots/qdrant-point-routine.png) |
+
+The routine chunk shows why the metadata matters: it is tagged `level: ["intermediate"]`, so a search filtered with `level="beginner"` skips it (the filter is applied inside Qdrant, before scoring). Its `exercises` list is what `exercise="deadlift"` matches.
+
 ### Web UI
 
 | Intake survey | Plan: nutrition |
