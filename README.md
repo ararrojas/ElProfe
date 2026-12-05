@@ -168,13 +168,15 @@ Every turn is one trace whose root span (`chat_turn` / `build_plan`) shows the u
 
 ![Phoenix trace list](docs/screenshots/phoenix-traces.png)
 
-Scenario 5: the supervisor chains the nutrition agent (`calculate_macros`) and the coach (`search_knowledge`), then the synthesizer and the guardrail:
+Scenario 5 ("how much to eat AND how to train"): the root span holds the question and the final answer with its numbered sources. The tree shows each graph node (memory → profile → supervisor → nutrition → coach → synthesizer → guardrail) with its LLM calls, token counts and cost:
 
 ![Agent flow in one trace](docs/screenshots/phoenix-trace-combined.png)
 
-| Tool call with Pydantic-validated input and output | Hybrid RAG retrieval |
+| `calculate_macros`: Pydantic-validated input, exact numbers out (scenario 2) | `search_knowledge`: hybrid retrieval with a metadata filter (scenario 1) |
 |---|---|
 | ![calculate_macros span](docs/screenshots/phoenix-tool-call.png) | ![search_knowledge span](docs/screenshots/phoenix-rag.png) |
+
+The red ✕ on `coach` in the retrieval trace is a Gemini 503 ("high demand") on the first attempt; the node's `RetryPolicy` re-ran it and the turn completed.
 
 Scenario 4: the same session before and after `docker compose restart api`. The second turn knows the profile from the first, restored by the Redis checkpointer:
 
