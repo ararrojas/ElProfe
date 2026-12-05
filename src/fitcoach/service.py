@@ -41,9 +41,9 @@ RECURSION_MESSAGE = (
 PROGRESS_NODES = ("plan_nutrition", "plan_training", "plan_finalize", "plan_editor")
 
 
-def _span_input(inputs: FitCoachState) -> dict[str, Any]:
-    message = inputs["messages"][0]
-    return {"mode": inputs.get("mode", "chat"), "message": message_text(message)}
+def _span_input(inputs: FitCoachState) -> str:
+    """The user's words (or the survey summary): what Phoenix shows as the turn's input."""
+    return message_text(inputs["messages"][0])
 
 
 class ChatService:
@@ -86,7 +86,7 @@ class ChatService:
     async def _run(self, session_id: str, inputs: FitCoachState, name: str) -> ChatResponse:
         config = self._config(session_id)
         with session_context(session_id):
-            async with root_span(name, {"session_id": session_id, **_span_input(inputs)}) as span:
+            async with root_span(name, _span_input(inputs)) as span:
                 try:
                     await self.graph.ainvoke(inputs, config)
                 except GraphRecursionError:
@@ -95,7 +95,7 @@ class ChatService:
                     await self._discard_failed_turn(config)
                     raise
                 response = await self._response(session_id)
-                span["output"] = response.model_dump()
+                span["output"] = response.answer
         return response
 
     async def _stream(
@@ -104,7 +104,7 @@ class ChatService:
         """Yield route/progress updates and synthesizer tokens, then the full response."""
         config = self._config(session_id)
         with session_context(session_id):
-            async with root_span(name, {"session_id": session_id, **_span_input(inputs)}) as span:
+            async with root_span(name, _span_input(inputs)) as span:
                 try:
                     async for mode, payload in self.graph.astream(
                         inputs,
@@ -120,7 +120,7 @@ class ChatService:
                     await self._discard_failed_turn(config)
                     raise
                 response = await self._response(session_id)
-                span["output"] = response.model_dump()
+                span["output"] = response.answer
         yield StreamEvent(event="done", data=response.model_dump(mode="json"))
 
     @staticmethod

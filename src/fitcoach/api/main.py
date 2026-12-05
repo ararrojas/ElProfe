@@ -144,6 +144,10 @@ def create_app(service: ChatService | None = None, settings: Settings | None = N
         ),
         lifespan=injected_lifespan if service else production_lifespan,
         responses={429: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+        # No HTTP spans: Phoenix reads a trace's input/output from its root span, which must be
+        # the agent turn (`observability.root_span`), not an HTTP wrapper. This also keeps
+        # health probes and plain GET reads out of the trace list.
+        telemetry={"tracing": False},
     )
     app.add_middleware(
         CORSMiddleware,
