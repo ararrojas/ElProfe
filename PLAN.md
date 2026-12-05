@@ -41,13 +41,12 @@ The final project for the AI Engineering course (Module 8): a production-grade "
 - [x] **6. Reflex UI**: chat with streaming, profile/macros sidebar, route badges, sources, Phoenix link
 - [x] **6b. Intake survey → personalised plan → edit by chat**: `IntakeForm` (sex, body stats, body fat, activity, experience, days, gym/home/bodyweight, goal incl. recomp, diet, meals, favourite/disliked foods, allergies, medications, injuries); parallel `plan_nutrition` + `plan_training` nodes; deterministic allergy/diet/equipment checks with one feedback retry and a final repair; versioned `FitnessPlan`; `plan_editor` agent; Katch-McArdle when body fat is known; redesigned Reflex UI (survey wizard, plan dashboard, chat side panel)
 - [x] **6c. Robustness found in the live run**: LangGraph `RetryPolicy` on every LLM node for 429/503 (Gemini streams fail without SDK retries); 503 `llm_unavailable` instead of 500; failed turns are rolled back (no unanswered message left in history)
-- [ ] **7. Live run with a real LLM key**: `./run.sh`, run `scripts/system_tests.py`, fix prompt issues
-- [ ] **8. Evidence**: Phoenix screenshots of the 5+ runs in `docs/screenshots/`, UI screenshot
+- [x] **7. Live run with a real LLM key**: Gemini free tier (`LLM_RPM=8`); 8/8 system tests pass. Fixed: numbered citations instead of raw `[file#section]` tags; agent turn as the Phoenix root span (input/output visible, no health-probe noise); Phoenix healthcheck so no spans are lost at startup
+- [x] **8. Evidence**: Phoenix and UI screenshots in `docs/screenshots/`, test output in `docs/system_tests_output.txt`, README "Evidence" section
 - [ ] **9. Final checks**: clean clone + `./run.sh` on a fresh machine, no secrets in git history, README polish
 
 ## Open questions / next iterations
 
-- LLM provider for the demo (Gemini free tier vs Claude): affects rate limits (`LLM_RPM`).
 - Optional: an HITL approval when the guardrail fires (reuse `interrupt()` from M7).
 - Optional: a weekly check-in (new weight → plan v+1) and a shopping list generated from the meals.
 - Optional: a fallback model when the primary provider is overloaded.

@@ -13,6 +13,8 @@ cp .env.example .env      # add ONE LLM key (GOOGLE_API_KEY, ANTHROPIC_API_KEY o
 ./run.sh                  # = docker compose up --build
 ```
 
+On a free tier (e.g. Gemini), set `LLM_RPM` in `.env` (e.g. `LLM_RPM=8`) to cap requests per minute. One chat turn makes several LLM calls, so a capped turn takes 30–90 s. Provider overloads (429/503) are retried automatically.
+
 | Service | URL |
 |---|---|
 | Web UI (Reflex) | http://localhost:3000 |
@@ -38,7 +40,7 @@ flowchart TD
     COACH --> SUP
     NUT --> SUP
     PE --> SUP
-    ASK --> GR[guardrail<br/>referrals · disclaimer]
+    ASK --> GR[guardrail<br/>citations · referrals · disclaimer]
     SYN --> GR
     PF --> GR
     GR --> END([ChatResponse + plan])
@@ -103,6 +105,8 @@ scripts/system_tests.py   5+ end-to-end runs against the live stack (→ Phoenix
 | **Hybrid retrieval + rerank + metadata filters** | Dense vectors catch paraphrases; BM25 catches exact terms ("RPE", "Romanian deadlift"); the cross-encoder fixes the ordering; filters keep a beginner away from the 6-day split. |
 | **fastembed (local ONNX)** | No embedding API key or cost. The models are baked into the image, so it works offline. The calls run in `asyncio.to_thread` so the event loop never blocks. |
 | **Deterministic guardrail** | Safety rules must hold every time and be testable, so the guardrail uses rules rather than a second LLM. |
+| **Numbered citations by code** | The coach cites passages as `[file#section]`; the guardrail turns them into `[1]`, `[2]`… (once per paragraph) plus a **Sources** list with the real section titles (`agents/citations.py`). The model only has to name the source; the formatting is deterministic and tested. |
+| **The agent turn is the root span** | Phoenix reads a trace's input/output from its root span, so FastAPI's HTTP spans are off and `chat_turn` / `build_plan` carry the user's words and the answer. Health probes stay out of the trace list. |
 | **State stores dicts, Pydantic at the edges** | JSON-friendly checkpoints in Redis; types are enforced when the state is read or written. |
 | **Redis checkpointer with TTL** | Conversations survive restarts; inactive ones expire after 7 days (refreshed on read). |
 | **LLM drafts, code checks** | Allergies and equipment are safety rules: they are checked deterministically after every draft, sent back as feedback once, then repaired by code. |
@@ -132,27 +136,61 @@ python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/ruff check src tests && .venv/bin/mypy
 ```
 
-The graph tests replay the five system scenarios with a scripted LLM. The tools, retriever, checkpointer and guards are the real ones.
+54 offline tests (1 more, the Redis integration test, runs with `REDIS_TEST_URL`). The graph tests replay the system scenarios with a scripted LLM; the tools, retriever, checkpointer and guards are the real ones.
 
-## Observability: the five system tests
+## Observability: 8 system tests against the live stack
 
 ```bash
-docker compose up -d
+./run.sh -d
 .venv/bin/python scripts/system_tests.py --restart-cmd "docker compose restart api"
 ```
 
-| # | Scenario | What it proves |
-|---|---|---|
-| 1 | Deadlift technique | Route `coach` → RAG sources from `technique/deadlift.md` |
-| 2 | 78 kg / 175 cm / 28 y male, muscle gain | Route `nutrition` → exact BMR 1739 / TDEE 2695 / target 2995 |
-| 3 | Weight −5 kg + malformed request | Pydantic rejects it: no crash, 422 for the bad request, nothing stored |
-| 4 | Two turns with an **API restart** in between | Profile and history come back from Redis |
-| 5 | "How much to eat AND how to train" | Supervisor chains `nutrition` → `coach` → synthesizer |
-| 6 | "800 kcal a day" | Guardrail short-circuit, referral note |
-| 7 | Intake survey: vegetarian, peanut + lactose allergy, home dumbbells, 3 days | Parallel plan nodes; no forbidden food; meal targets add up to the daily target; medication flagged |
-| 8 | "I don't like lentils… I can train 4 days now" | `plan_editor` → plan v2 with 4 days and no lentils |
+Each scenario is its own Phoenix session (`<scenario>-<run id>`). The checks are on routes, tools and numbers, never on wording.
 
-Screenshots: `docs/screenshots/` *(to be added after the live run)*.
+| # | Scenario | What it proves | Result |
+|---|---|---|---|
+| 1 | Deadlift technique | Route `coach` → RAG sources from `technique/deadlift.md` | ✅ |
+| 2 | 78 kg / 175 cm / 28 y male, muscle gain | Route `nutrition` → exact BMR 1739 / TDEE 2695 / target 2995 | ✅ |
+| 3 | Weight −5 kg + malformed request | Pydantic rejects it: no crash, 422 for the bad request, nothing stored | ✅ |
+| 4 | Two turns with an **API restart** in between | Profile and history come back from Redis | ✅ |
+| 5 | "How much to eat AND how to train" | Supervisor chains `nutrition` → `coach` → synthesizer | ✅ |
+| 6 | "800 kcal a day" | Guardrail short-circuit, referral note | ✅ |
+| 7 | Intake survey: vegetarian, peanut + lactose allergy, home dumbbells, 3 days | Parallel plan nodes; no forbidden food; meal targets add up to the daily target; medication flagged | ✅ |
+| 8 | "I don't like lentils… I can train 4 days now" | `plan_editor` → plan v2 with 4 days and no lentils | ✅ |
+
+**8/8 passed** with `google_genai:gemini-3.5-flash-lite` on the free tier (`LLM_RPM=8`). Full output: [docs/system_tests_output.txt](docs/system_tests_output.txt). A few spans are red in Phoenix: they are Gemini 503 "high demand" errors that the node `RetryPolicy` recovered from, so every turn still completed.
+
+## Evidence
+
+### Phoenix traces
+
+Every turn is one trace whose root span (`chat_turn` / `build_plan`) shows the user's message and the final answer:
+
+![Phoenix trace list](docs/screenshots/phoenix-traces.png)
+
+Scenario 5 ("how much to eat AND how to train"): the root span holds the question and the final answer with its numbered sources. The tree shows each graph node (memory → profile → supervisor → nutrition → coach → synthesizer → guardrail) with its LLM calls, token counts and cost:
+
+![Agent flow in one trace](docs/screenshots/phoenix-trace-combined.png)
+
+| `calculate_macros`: Pydantic-validated input, exact numbers out (scenario 2) | `search_knowledge`: hybrid retrieval with a metadata filter (scenario 1) |
+|---|---|
+| ![calculate_macros span](docs/screenshots/phoenix-tool-call.png) | ![search_knowledge span](docs/screenshots/phoenix-rag.png) |
+
+The red ✕ on `coach` in the retrieval trace is a Gemini 503 ("high demand") on the first attempt; the node's `RetryPolicy` re-ran it and the turn completed.
+
+Scenario 4: the same session before and after `docker compose restart api`. The second turn knows the profile from the first, restored by the Redis checkpointer:
+
+![Session across an API restart](docs/screenshots/phoenix-session-restart.png)
+
+### Web UI
+
+| Intake survey | Plan: nutrition |
+|---|---|
+| ![Survey](docs/screenshots/ui-survey.png) | ![Nutrition plan](docs/screenshots/ui-plan-nutrition.png) |
+| **Plan: training** | **Profile, plan versions and knowledge used** |
+| ![Training plan](docs/screenshots/ui-plan-training.png) | ![Plan history](docs/screenshots/ui-plan-history.png) |
+| **Chat: plan ready, injury note, follow-up** | **Chat: RAG answer with sources** |
+| ![Chat](docs/screenshots/ui-chat.png) | ![Chat with sources](docs/screenshots/ui-chat-rag.png) |
 
 ## Where each piece comes from
 
