@@ -140,6 +140,76 @@ The first local run downloads the embedding models (about 150 MB) into your cach
 | The UI shows *API not reachable* | `docker compose ps` and `docker compose logs api`: usually the API failed at startup because the key is missing or invalid. |
 | You changed code but nothing changed | Rebuild: `docker compose up -d --build api ui`. |
 
+## How it works: the big picture
+
+FitCoach works like a **small team inside a gym**. Each member is one piece of the system:
+
+| Team member | In the code | What they do |
+|---|---|---|
+| 🧑‍💼 **Receptionist** | `profile` node | Takes your details and notices warning signs ("my back hurts", "800 kcal a day") |
+| 🧭 **Manager** | `supervisor` | Reads your question and decides who should answer it; code guards keep it within limits |
+| 🏋️ **Coach** | `coach` agent | Answers training questions by looking things up in the **library** |
+| 🥗 **Nutritionist** | `nutrition` agent | Answers food questions using a **calculator**, never mental maths |
+| ✏️ **Plan editor** | `plan_editor` | Changes your plan when you ask, saving it as a new version |
+| 💬 **Writer** | `synthesizer` | Turns the team's notes into one clear reply |
+| 🛡️ **Safety officer** | `guardrail` | Adds numbered sources and safety warnings before you see the reply |
+| 🗄️ **Filing cabinet** | Redis (LangGraph checkpointer) | Remembers you and your plan, even after a restart |
+| 📚 **Library** | Qdrant | 21 fitness documents, cut into 78 searchable pieces |
+| 📹 **Security camera** | Arize Phoenix | Records every step, so you can see what happened and why |
+
+The AI is used for **language**: understanding you, choosing foods and exercises, writing replies. **Code** does everything that must always be correct: numbers, allergies, safety rules and limits.
+
+### Flow 1: you fill in the survey
+
+```
+You fill in the survey
+   ↓
+Check the data (age, weight… must make sense)
+   ↓
+Receptionist saves your profile
+   ↓
+   ├─→ Nutrition side:  calculator → calories & macros → AI picks foods
+   └─→ Training side:   library → suitable routines → AI picks exercises
+          (both at the same time)
+   ↓
+Code checks: no allergens? right equipment? right number of days?
+   (if not: the AI gets one more try, then code removes what's still wrong)
+   ↓
+Plan saved as v1  →  safety notes added  →  shown on screen
+```
+
+### Flow 2: you send a chat message
+
+Example: *"How do I squat without my knees caving in?"*
+
+```
+Your message
+   ↓
+Receptionist: any new personal data? any warning words?
+   ↓
+Manager: "this is a technique question → Coach"
+   ↓
+Coach searches the library → finds "Squat › Common mistakes" → writes notes
+   ↓
+Manager: "anything else needed?" → "no, done"
+   ↓
+Writer: one friendly reply
+   ↓
+Safety officer: citations → [1] + Sources, adds warnings if needed
+   ↓
+Filing cabinet saves it  →  reply appears on screen
+```
+
+The Manager **can call more than one team member**. For *"how much should I eat and how should I train?"* it calls the Nutritionist first, then the Coach, and the Writer combines both answers.
+
+### Three things that make it reliable
+
+1. **Numbers never come from the AI.** Calories and macros come from tested formulas (Mifflin-St Jeor, or Katch-McArdle when body fat is known).
+2. **Safety rules are code, not AI.** Allergy checks, the "800 kcal" warning and pain warnings work every time and are unit-tested.
+3. **It remembers you.** Restart the server and your conversation and plan are still there, because they are saved in Redis after every step.
+
+The sections below describe the same system in technical terms.
+
 ## Agent graph
 
 ```mermaid
