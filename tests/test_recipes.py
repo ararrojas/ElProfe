@@ -51,16 +51,24 @@ def test_scaling_hits_the_meal_target() -> None:
     assert amounts["whole egg"] == "0.5 egg (25 g)"  # household units, per serving
 
 
-def test_unsafe_recipes_are_filtered_out() -> None:
+def test_recipes_are_adapted_or_filtered_out() -> None:
     book = get_recipe_book()
-    lactose = ids(book, profile(allergies=["lactose"]))
-    assert "protein-cheesecake" not in lactose and "chocolate-protein-ice-cream" not in lactose
+    lactose = {r.id: r for r in book.safe(food_rules(profile(allergies=["lactose"])))}
+    assert len(lactose) == 9  # every recipe adapted, none dropped
+    cheesecake = lactose["protein-cheesecake"]
+    assert "lactose-free greek yogurt 0%" in [i.food for i in cheesecake.ingredients]
+    assert "greek yogurt 0% → lactose-free greek yogurt 0%" in cheesecake.swaps
+    burger = lactose["crispy-chicken-burger"]
+    assert "brioche burger bun → dairy-free burger bun" in burger.swaps  # hidden milk
+    milk = {r.id: r for r in book.safe(food_rules(profile(allergies=["milk"])))}
+    assert "greek yogurt 0% → soy yogurt" in milk["protein-cheesecake"].swaps  # not lactose-free
+    assert milk["protein-cheesecake"].per_serving != cheesecake.per_serving  # recomputed
+    gluten = {r.id: r for r in book.safe(food_rules(profile(allergies=["gluten"])))}
+    assert "cornflakes → gluten-free cornflakes" in gluten["crispy-chicken-burger"].swaps
+    assert "chocolate-sweet-potato-brownie" in gluten  # coconut flour/oats need no swap
     veggie = ids(book, profile(diet="vegetarian"))
     assert not veggie & {"crispy-chicken-burger", "cheeseburger-bowl", "high-protein-chicken-pizza"}
-    gluten = ids(book, profile(allergies=["gluten"]))
-    assert "crispy-chicken-burger" not in gluten  # cornflakes: barley malt (hidden allergen)
-    assert "protein-french-toast" not in gluten
-    assert ids(book, profile(diet="vegan")) == set()  # every recipe has egg or dairy
+    assert ids(book, profile(diet="vegan")) == {"chocolate-protein-ice-cream"}  # eggs: no swap
     assert "crispy-chicken-burger" not in ids(book, profile(disliked_foods=["chicken"]))
 
 
@@ -127,3 +135,39 @@ async def test_survey_build_limits_recipes_to_half_the_meals(retriever: HybridRe
     plan = await run(llm, profile(), retriever)
     assert sum(1 for m in plan.meals if m.recipe) == 1  # 3 of 3 was sent back
     assert llm.exhausted
+
+
+async def test_requested_recipe_is_enforced_and_adapted(retriever: HybridRetriever) -> None:
+    """The live bug: 'a fun recipe for the snack' with a lactose intolerance gave loose
+    ingredients. Now the recipe is adapted (lactose-free) and the model must use one."""
+    p = profile(allergies=["lactose"], meals_per_day=3)
+    current = await run(
+        ScriptedChatModel(by_schema={"MealPlanDraft": [meals_with({"items": items("rice")})]}),
+        p,
+        retriever,
+    )
+    loose = meals_with({"items": items("protein powder", "banana")})
+    pancakes = meals_with(
+        {"items": items("pancakes"), "recipe": "chocolate-brownie-protein-pancakes"}
+    )
+    llm = ScriptedChatModel(by_schema={"MealPlanDraft": [loose, pancakes]})
+    report: list[str] = []
+    plan = await plan_nutrition(
+        llm, retriever, p, 2, "give me a fun recipe for dinner", current, ["Dinner"], report
+    )
+    recipe = plan.meals[2].recipe
+    assert recipe is not None and recipe.title == "Chocolate Brownie Protein Pancakes"
+    assert "lactose-free chocolate whey isolate" in [i.food for i in plan.meals[2].items]
+    assert any("adapted for the user" in line for line in report)
+    assert llm.exhausted  # the loose-ingredient draft was sent back
+
+
+async def test_no_recipe_is_reported_honestly(retriever: HybridRetriever) -> None:
+    # vegan + soy allergy: the only vegan recipe needs soy yogurt and soy milk → none left
+    p = profile(diet="vegan", allergies=["soy"], meals_per_day=3)
+    simple = meals_with({"items": items("lentils")})
+    current = await run(ScriptedChatModel(by_schema={"MealPlanDraft": [simple]}), p, retriever)
+    llm = ScriptedChatModel(by_schema={"MealPlanDraft": [simple]})
+    report: list[str] = []
+    await plan_nutrition(llm, retriever, p, 2, "a recipe for dinner", current, ["Dinner"], report)
+    assert any("No cookbook recipe was used" in line for line in report)

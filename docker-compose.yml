@@ -65,6 +65,7 @@ services:
 
   ui:
     build: ./ui
+    restart: unless-stopped             # comes back after the api container is recreated
     environment:
       FITCOACH_API_URL: http://api:8080
       PHOENIX_UI_URL: http://localhost:${PHOENIX_PORT:-6006}

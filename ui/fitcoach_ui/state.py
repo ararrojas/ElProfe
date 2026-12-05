@@ -89,6 +89,7 @@ class Meal:
     servings: str = ""  # e.g. "1.25x"
     macros: str = ""  # "C 50 g · F 10 g" for recipe meals
     steps: list[str] = dataclasses.field(default_factory=list)
+    swaps: str = ""  # "greek yogurt 0% → lactose-free greek yogurt 0%; ..."
 
 
 @dataclasses.dataclass
@@ -509,6 +510,7 @@ class AppState(rx.State):
                     else ""
                 ),
                 steps=list((meal.get("recipe") or {}).get("steps", [])),
+                swaps="; ".join((meal.get("recipe") or {}).get("swaps", [])),
             )
             for meal in nutrition["meals"]
         ]

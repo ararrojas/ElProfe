@@ -62,3 +62,7 @@ def test_text_without_citations_is_unchanged() -> None:
 def test_tags_that_name_no_file_are_dropped() -> None:
     out = format_citations("- Dinner: now the Cheeseburger Bowl recipe [plan_editor#section].")
     assert out == "- Dinner: now the Cheeseburger Bowl recipe."
+
+
+def test_bare_agent_tags_are_dropped() -> None:
+    assert format_citations("Snack: now the brownie [plan_editor].") == "Snack: now the brownie."

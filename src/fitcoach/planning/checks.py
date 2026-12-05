@@ -36,7 +36,9 @@ GLUTEN = [
     "wheat", "bread", "pasta", "couscous", "barley", "rye", "seitan", "bagel", "tortilla",
     "noodle", "cracker", "flour", "spelt", "bulgur", "pita", "wrap", "cereal", "granola",
 ]  # fmt: skip
-GLUTEN_FREE = ["gluten-free", "gluten free", "rice noodle", "corn tortilla", "rice cracker"]
+GLUTEN_FREE = [
+    "gluten-free", "gluten free", "rice noodle", "corn tortilla", "rice cracker", "coconut flour",
+]  # fmt: skip
 TREE_NUTS = [
     "almond", "walnut", "cashew", "pistachio", "hazelnut", "pecan", "macadamia", "brazil nut",
     "mixed nuts", "nut butter",

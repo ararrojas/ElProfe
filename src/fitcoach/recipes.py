@@ -37,6 +37,7 @@ class Nutrients(BaseModel):
     unit_g: float | None = None  # weight of one household unit (an egg, a slice)
     unit: str | None = None
     contains: list[str] = Field(default_factory=list)  # hidden allergens
+    swaps: list[str] = Field(default_factory=list)  # safe alternatives, in order
 
 
 class Ingredient(BaseModel):
@@ -61,12 +62,14 @@ class Recipe(BaseModel):
     ingredients: list[Ingredient]
     steps: list[str]
     per_serving: Macros
+    swaps: list[str] = Field(default_factory=list)  # "greek yogurt 0% → soy yogurt"
 
     def summary(self) -> str:
         m = self.per_serving
         return (
             f"{self.id}: {self.title} ({', '.join(self.meal_types)}, {self.taste}) — "
             f"{m.kcal} kcal, {m.protein_g} g protein per serving"
+            + (f"; adapted for this user: {', '.join(self.swaps)}" if self.swaps else "")
         )
 
     def fits(self, kcal: int) -> bool:
@@ -86,7 +89,14 @@ class RecipeBook:
     @classmethod
     def load(cls, recipes_dir: Path, facts_file: Path) -> RecipeBook:
         raw = yaml.safe_load(facts_file.read_text(encoding="utf-8")) or {}
-        facts = {name.lower(): Nutrients.model_validate(v) for name, v in raw.items()}
+        raw = {str(name).lower(): dict(v) for name, v in raw.items()}
+        for value in raw.values():  # `like: other` copies the other's facts
+            if base := value.pop("like", None):
+                value.update({**raw[base.lower()], "swaps": [], **value})
+        facts = {name: Nutrients.model_validate(v) for name, v in raw.items()}
+        missing = [s for f in facts.values() for s in f.swaps if s.lower() not in facts]
+        if missing:
+            raise ValueError(f"swaps without nutrition facts in {facts_file.name}: {missing}")
         recipes = [_parse(path, facts) for path in sorted(recipes_dir.glob("*.md"))]
         return cls(recipes, facts)
 
@@ -94,18 +104,52 @@ class RecipeBook:
         return self.recipes.get((recipe_id or "").strip().lower())
 
     # ------------------------------------------------------------------ safety
-    def violation(self, recipe: Recipe, rules: list[Rule]) -> str | None:
-        """The first rule the recipe breaks, checked ingredient by ingredient."""
-        for ing in recipe.ingredients:
-            fact = self.facts.get(ing.food.lower())
-            for part in [ing.food, *(fact.contains if fact else [])]:
-                for rule in rules:
-                    if term := rule.violates(part):
-                        return f"{recipe.title} has {ing.food} ({term} — {rule.reason})"
+    def _breaks(self, food: str, rules: list[Rule]) -> str | None:
+        fact = self.facts.get(food.lower())
+        for part in [food, *(fact.contains if fact else [])]:
+            for rule in rules:
+                if term := rule.violates(part):
+                    return f"{term} ({rule.reason})"
         return None
 
+    def violation(self, recipe: Recipe, rules: list[Rule]) -> str | None:
+        """The first rule the recipe breaks as written, checked ingredient by ingredient."""
+        for ing in recipe.ingredients:
+            if problem := self._breaks(ing.food, rules):
+                return f"{recipe.title} has {ing.food}: {problem}"
+        return None
+
+    def adapt(self, recipe: Recipe, rules: list[Rule]) -> Recipe | None:
+        """The recipe made safe for these rules, or None if an ingredient has no safe swap.
+
+        A forbidden ingredient is replaced by its first safe alternative from the table
+        (e.g. lactose-free Greek yogurt for a lactose intolerance, soy yogurt for a milk
+        allergy); the macros are recomputed with the swapped ingredients."""
+        ingredients: list[Ingredient] = []
+        swaps: list[str] = []
+        for ing in recipe.ingredients:
+            if not self._breaks(ing.food, rules):
+                ingredients.append(ing)
+                continue
+            fact = self.facts.get(ing.food.lower())
+            swap = next(
+                (s for s in (fact.swaps if fact else []) if not self._breaks(s, rules)), None
+            )
+            if swap is None:
+                return None
+            ingredients.append(ing.model_copy(update={"food": swap}))
+            swaps.append(f"{ing.food} → {swap}")
+        if not swaps:
+            return recipe
+        per = _per_serving(ingredients, recipe.servings, self.facts)
+        return recipe.model_copy(
+            update={"ingredients": ingredients, "swaps": swaps, "per_serving": per}
+        )
+
     def safe(self, rules: list[Rule]) -> list[Recipe]:
-        return [r for r in self.recipes.values() if self.violation(r, rules) is None]
+        """Every recipe this user can eat, adapted with safe swaps where needed."""
+        adapted = (self.adapt(r, rules) for r in self.recipes.values())
+        return [r for r in adapted if r is not None]
 
     # ------------------------------------------------------------------ scaling
     def scale(self, recipe: Recipe, kcal_target: int) -> tuple[list[FoodItem], RecipeUse]:
@@ -131,6 +175,7 @@ class RecipeBook:
             protein_g=m.protein_g,
             carbs_g=m.carbs_g,
             fat_g=m.fat_g,
+            swaps=recipe.swaps,
         )
         return items, use
 
@@ -205,14 +250,20 @@ def _parse(path: Path, facts: dict[str, Nutrients]) -> Recipe:
         for line in body.splitlines()
         if line.strip()
     ]
-    total = _macros([(i, i.grams) for i in data.ingredients if i.grams], facts)
-    per = Macros(
-        kcal=round(total.kcal / data.servings),
-        protein_g=round(total.protein_g / data.servings),
-        carbs_g=round(total.carbs_g / data.servings),
-        fat_g=round(total.fat_g / data.servings),
-    )
+    per = _per_serving(data.ingredients, data.servings, facts)
     return Recipe(id=path.stem, steps=steps, per_serving=per, **data.model_dump())
+
+
+def _per_serving(
+    ingredients: list[Ingredient], servings: int, facts: dict[str, Nutrients]
+) -> Macros:
+    total = _macros([(i, i.grams) for i in ingredients if i.grams], facts)
+    return Macros(
+        kcal=round(total.kcal / servings),
+        protein_g=round(total.protein_g / servings),
+        carbs_g=round(total.carbs_g / servings),
+        fat_g=round(total.fat_g / servings),
+    )
 
 
 @lru_cache

@@ -159,6 +159,17 @@ def meal_card(meal: rx.Var[Meal]) -> rx.Component:
                         width="100%",
                     ),
                     rx.text(meal.recipe, size="3", weight="medium"),
+                    rx.cond(
+                        meal.swaps != "",
+                        rx.callout(
+                            rx.text(rx.text.strong("Adapted for you: "), meal.swaps),
+                            icon="shield-check",
+                            size="1",
+                            color_scheme="amber",
+                            variant="surface",
+                            width="100%",
+                        ),
+                    ),
                     spacing="2",
                     width="100%",
                 ),

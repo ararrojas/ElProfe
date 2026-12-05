@@ -178,6 +178,9 @@ class RecipeUse(BaseModel):
     protein_g: int
     carbs_g: int
     fat_g: int
+    swaps: list[str] = Field(
+        default_factory=list, description="Ingredients swapped for the user's safety."
+    )
 
 
 class PlannedMeal(BaseModel):

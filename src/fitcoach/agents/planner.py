@@ -18,6 +18,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
+from fitcoach.agents.profile import last_user_text
 from fitcoach.config import Settings
 from fitcoach.domain import Contribution, FitnessPlan, NutritionPlan, TrainingPlan, UserProfile
 from fitcoach.graph.state import FitCoachState
@@ -251,13 +252,13 @@ def make_plan_editor_node(
         changes = plan_changes(plan, candidate)
         changed = [n for n, f in (("nutrition", redo_nutrition), ("training", redo_training)) if f]
         blocked = "\n".join(f"- {r}" for r in report) or "- nothing"
-        # Deterministic warning: the request itself names a food that breaks a rule
+        # Deterministic warning: the user's own message names a food that breaks a rule
         # (e.g. "yogurt" with a lactose allergy) → the reply must say a safe version was used.
         conflicts = [
             f"- the user asked for '{term}', which conflicts with their {rule.reason}: "
             "warn them, and point out the safe version used (e.g. lactose-free) if any"
             for rule in food_rules(profile)
-            if (term := rule.violates(instruction))
+            if (term := rule.violates(last_user_text(state)))  # the user's words only
         ]
         if conflicts:
             blocked += "\nSafety warnings for the reply:\n" + "\n".join(conflicts)
@@ -265,7 +266,7 @@ def make_plan_editor_node(
         if not changes:  # be honest: no new version for a plan that did not change
             content = (
                 f"Requested: {scope.summary}\nNO change was applied to the plan.\n"
-                f"Blocked by the safety checks:\n{blocked}"
+                f"Notes from the safety checks and the cookbook:\n{blocked}"
             )
             update: dict[str, Any] = {}
         else:
@@ -280,7 +281,7 @@ def make_plan_editor_node(
                 f"Requested: {scope.summary}\nPlan updated to v{version}. Changes actually "
                 "applied:\n"
                 + "\n".join(f"- {c}" for c in changes)
-                + f"\nBlocked by the safety checks:\n{blocked}"
+                + f"\nNotes from the safety checks and the cookbook:\n{blocked}"
             )
             update = {
                 "plan": new_plan.model_dump(),

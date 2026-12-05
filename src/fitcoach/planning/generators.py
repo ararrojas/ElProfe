@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -322,6 +323,11 @@ async def plan_nutrition(
         ]
 
     max_recipes = None if change else max(1, n_meals // 2)  # a survey build stays varied
+    # The user asked for a recipe: the meals they named (or any meal) must get one if a
+    # safe recipe fits their calories; the model cannot answer with loose ingredients.
+    wants_recipe = bool(change and re.search(r"\brecipes?\b", change, re.IGNORECASE))
+    asked = sorted(set(keep) ^ set(range(n_meals))) if keep else list(range(n_meals))
+    fitting = {i: [r.id for r in options if r.fits(split[i].kcal)] for i in asked if i < len(split)}
 
     def check(d: MealPlanDraft) -> list[str]:
         meals = resolved(d)
@@ -331,6 +337,19 @@ async def plan_nutrition(
             problems.append(
                 f"{used} meals use a cookbook recipe; use one for at most {max_recipes} meals "
                 "and write simple meals for the others"
+            )
+        missing_recipe = not any(meals[i][1] for i in fitting if i < len(meals))
+        if wants_recipe and any(fitting.values()) and missing_recipe:
+            names = merged(d)
+            problems.append(
+                "The user asked for a cookbook recipe but no meal uses one. Set `recipe` "
+                "for "
+                + " or ".join(
+                    f"{names[i].name if i < len(names) else f'meal {i + 1}'} "
+                    f"(fits: {', '.join(ids)})"
+                    for i, ids in fitting.items()
+                    if ids
+                )
             )
         return problems + meal_issues([items for items, _, _ in meals], n_meals, rules)
 
@@ -357,6 +376,23 @@ async def plan_nutrition(
                 recipe=recipe,
             )
         )
+    if report is not None:
+        for planned in meals:
+            used = planned.recipe
+            if used and (change or used.swaps):
+                line = f"{planned.name}: FitCoach recipe {used.title}"
+                if used.swaps:
+                    line += " — adapted for the user: " + ", ".join(used.swaps)
+                report.append(line)
+        if wants_recipe and not any(m.recipe for m in meals):
+            report.append(
+                "No cookbook recipe was used: "
+                + (
+                    "no FitCoach recipe fits the user's allergies, diet and dislikes"
+                    if not options
+                    else "none of the safe recipes fits that meal's calorie target"
+                )
+            )
     if len(meals) < n_meals:  # the model returned too few meals: keep the totals honest
         tips.append(f"Only {len(meals)} meals were planned; spread the remaining target evenly.")
     if issues:

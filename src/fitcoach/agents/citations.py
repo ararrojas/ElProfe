@@ -8,7 +8,7 @@ answer. This deterministic pass (no LLM) runs in the guardrail on every final an
 - a number is shown at most once per line (paragraph or list item);
 - tags without a folder (`deadlift.md#setup`) are matched to the retrieved sources;
 - a short **Sources** list is appended, using the real section titles when known;
-- tags that name no file (`[plan_editor#section]`) are dropped.
+- tags that name no file (`[plan_editor#section]`, `[plan_editor]`) are dropped.
 """
 
 from __future__ import annotations
@@ -20,8 +20,9 @@ from typing import Any
 
 _REF = r"[\w./-]+\.md(?:#[^\],;\s]*)?"
 CITATION = re.compile(rf"\s*\[\s*({_REF}(?:\s*[,;]\s*{_REF})*)\s*\]")
-# A tag that is not a file (e.g. "[plan_editor#section]"): never a real source, dropped.
-BOGUS = re.compile(r"\s*\[\s*[\w-]+#[^\]\s]*\s*\]")
+# A tag that is not a file ("[plan_editor#section]", "[plan_editor]"): never a source.
+AGENTS = "plan_editor|plan_nutrition|plan_training|nutrition|coach|supervisor|synthesizer"
+BOGUS = re.compile(rf"\s*\[\s*(?:[\w-]+#[^\]\s]*|(?:{AGENTS}))\s*\]")
 
 
 def _norm(text: str) -> str:

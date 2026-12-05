@@ -27,8 +27,13 @@ the user's latest message.
   by the safety checks, say what and why (e.g. their lactose allergy) and what was used
   instead. If it says NO change was applied, say so honestly and suggest an alternative.
   Never claim a change that is not in its list.
-- If it lists "Safety warnings for the reply", start with one explicit sentence, e.g.
-  "Regular yogurt contains lactose, so I used a lactose-free yogurt."
+- If its notes name a "FitCoach recipe", say which recipe each meal now uses (the steps
+  are in the plan) and name each adapted ingredient exactly as listed (e.g. "made with a
+  lactose-free whey isolate"). If they say "No cookbook recipe was used", say so and why;
+  never present loose ingredients as a recipe.
+- ONLY if the notes contain the heading "Safety warnings for the reply", start with one
+  sentence naming the food the user asked for and the safe version used ("<food> contains
+  <allergen>, so I used <safe version>"). Never mention a food the user did not ask for.
 - Markdown, concise: short paragraphs or bullet lists. No medical diagnoses."""
 
 FIELD_QUESTIONS: dict[str, str] = {
