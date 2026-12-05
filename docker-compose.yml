@@ -43,7 +43,7 @@ services:
       interval: 5s
       retries: 20
 
-  ingest:                               # one-shot: index data/knowledge into Qdrant
+  ingest:                               # one-shot: index data/knowledge + data/recipes into Qdrant
     image: fitcoach-app:latest
     build: .
     command: ["python", "-m", "fitcoach.rag.ingest"]

@@ -14,6 +14,7 @@ import logging
 from fitcoach.config import get_settings
 from fitcoach.rag.corpus import load_corpus
 from fitcoach.rag.retriever import HybridRetriever, build_client, build_embedder
+from fitcoach.recipes import get_recipe_book
 
 log = logging.getLogger("fitcoach.ingest")
 
@@ -31,7 +32,7 @@ async def wait_for_qdrant(retriever: HybridRetriever, attempts: int = 30) -> Non
 
 async def ingest(skip_if_ready: bool = False) -> int:
     settings = get_settings()
-    chunks = load_corpus(settings.knowledge_dir)
+    chunks = load_corpus(settings.knowledge_dir) + get_recipe_book().chunks()
     retriever = HybridRetriever(
         build_client(settings), build_embedder(settings), settings.qdrant_collection
     )
@@ -49,7 +50,7 @@ async def ingest(skip_if_ready: bool = False) -> int:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Index data/knowledge into Qdrant.")
+    parser = argparse.ArgumentParser(description="Index the knowledge base and recipes.")
     parser.add_argument("--skip-if-ready", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=get_settings().log_level, format="%(levelname)s %(name)s %(message)s")

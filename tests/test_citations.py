@@ -57,3 +57,8 @@ def test_unknown_source_keeps_a_readable_label() -> None:
 def test_text_without_citations_is_unchanged() -> None:
     text = "Eat enough protein: [see your plan](#plan) and [1] stay as they are."
     assert format_citations(text, SOURCES) == text
+
+
+def test_tags_that_name_no_file_are_dropped() -> None:
+    out = format_citations("- Dinner: now the Cheeseburger Bowl recipe [plan_editor#section].")
+    assert out == "- Dinner: now the Cheeseburger Bowl recipe."

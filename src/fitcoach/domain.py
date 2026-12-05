@@ -167,11 +167,25 @@ class FoodItem(BaseModel):
     amount: str = Field(description="Portion with unit, e.g. '150 g cooked' or '1 cup'.")
 
 
+class RecipeUse(BaseModel):
+    """A cookbook recipe scaled to one meal; macros recomputed from the scaled grams."""
+
+    id: str
+    title: str
+    steps: list[str]
+    servings: float = Field(description="Portion of one recipe serving, e.g. 1.25.")
+    kcal: int
+    protein_g: int
+    carbs_g: int
+    fat_g: int
+
+
 class PlannedMeal(BaseModel):
     name: str
     items: list[FoodItem]
     kcal: int = Field(description="Target for this meal (from the deterministic split).")
     protein_g: int
+    recipe: RecipeUse | None = None
 
 
 class NutritionPlan(BaseModel):

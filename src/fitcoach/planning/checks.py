@@ -61,6 +61,26 @@ ALLERGY_GROUPS: dict[str, tuple[list[str], list[str]]] = {
     "fish": (FISH, []),
     "sesame": (["sesame", "tahini"], []),
 }
+# A qualifier that makes the whole item safe for that rule ("lactose-free yogurt" is fine
+# for a lactose intolerance; it is still dairy, so it is NOT exempt for a milk allergy).
+DAIRY_FREE = ["dairy-free", "dairy free", "plant-based", "vegan"]
+ALLERGY_EXEMPT: dict[str, list[str]] = {
+    "lactose": ["lactose-free", "lactose free", *DAIRY_FREE],
+    "dairy": DAIRY_FREE,
+    "milk": DAIRY_FREE,
+    "gluten": ["gluten-free", "gluten free"],
+    "wheat": ["gluten-free", "gluten free", "wheat-free"],
+    "celiac": ["gluten-free", "gluten free"],
+    "coeliac": ["gluten-free", "gluten free"],
+    "egg": ["egg-free", "vegan"],
+    "nut": ["nut-free"],
+    "peanut": ["peanut-free"],
+}
+DIET_EXEMPT: dict[str, list[str]] = {
+    "vegan": ["vegan", "plant-based", *DAIRY_FREE],
+    "vegetarian": ["vegetarian", "vegan", "plant-based", "meatless", "meat-free"],
+    "pescatarian": ["vegetarian", "vegan", "plant-based", "meatless", "meat-free"],
+}
 DIET_RULES: dict[str, tuple[list[str], list[str]]] = {
     "vegetarian": (MEAT + FISH + SHELLFISH + ["gelatin"], []),
     "pescatarian": (MEAT, []),
@@ -88,9 +108,12 @@ class Rule:
     reason: str
     terms: list[str]
     allowed: list[str] = field(default_factory=list)
+    exempt: list[str] = field(default_factory=list)
 
     def violates(self, text: str) -> str | None:
         lowered = text.lower()
+        if any(qualifier in lowered for qualifier in self.exempt):
+            return None
         for phrase in self.allowed:
             lowered = lowered.replace(phrase, " ")
         for term in self.terms:
@@ -114,12 +137,21 @@ def food_rules(profile: UserProfile) -> list[Rule]:
         key = next((k for k in ALLERGY_GROUPS if re.search(rf"\b{k}s?\b", allergy.lower())), None)
         if key:
             terms, allowed = ALLERGY_GROUPS[key]
-            rules.append(Rule(f"allergy: {allergy}", [*terms, _singular(allergy)], allowed))
+            rules.append(
+                Rule(
+                    f"allergy: {allergy}",
+                    [*terms, _singular(allergy)],
+                    allowed,
+                    ALLERGY_EXEMPT.get(key, []),
+                )
+            )
         else:
             rules.append(Rule(f"allergy: {allergy}", [_singular(allergy)]))
     if profile.diet in DIET_RULES:
         terms, allowed = DIET_RULES[profile.diet]
-        rules.append(Rule(f"{profile.diet} diet", terms, allowed))
+        rules.append(
+            Rule(f"{profile.diet} diet", terms, allowed, DIET_EXEMPT.get(profile.diet, []))
+        )
     rules.extend(Rule(f"disliked: {food}", [_singular(food)]) for food in profile.disliked_foods)
     return rules
 

@@ -17,7 +17,8 @@ class KnowledgeQuery(BaseModel):
         None,
         description=(
             "Optional filter: technique (how to perform a lift), training (reps, rest, "
-            "progression), routines (weekly programs), nutrition, safety (pain, warm-up)."
+            "progression), routines (weekly programs), nutrition, safety (pain, warm-up), "
+            "recipes (FitCoach cookbook: ingredients, steps, macros per serving)."
         ),
     )
     level: Level | None = Field(None, description="Optional filter by the user's level.")

@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     qdrant_path: Path = Path(".qdrant")
     qdrant_collection: str = "fitcoach_knowledge"
     knowledge_dir: Path = Path("data/knowledge")
+    recipes_dir: Path = Path("data/recipes")
+    ingredients_file: Path = Path("data/ingredients.yaml")
     dense_model: str = "BAAI/bge-small-en-v1.5"
     sparse_model: str = "Qdrant/bm25"
     rerank_model: str | None = "Xenova/ms-marco-MiniLM-L-6-v2"

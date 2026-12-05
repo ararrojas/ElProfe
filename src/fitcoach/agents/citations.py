@@ -7,7 +7,8 @@ answer. This deterministic pass (no LLM) runs in the guardrail on every final an
 - each distinct source gets a number, in order of first appearance: `[1]`, `[2]`…
 - a number is shown at most once per line (paragraph or list item);
 - tags without a folder (`deadlift.md#setup`) are matched to the retrieved sources;
-- a short **Sources** list is appended, using the real section titles when known.
+- a short **Sources** list is appended, using the real section titles when known;
+- tags that name no file (`[plan_editor#section]`) are dropped.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from typing import Any
 
 _REF = r"[\w./-]+\.md(?:#[^\],;\s]*)?"
 CITATION = re.compile(rf"\s*\[\s*({_REF}(?:\s*[,;]\s*{_REF})*)\s*\]")
+# A tag that is not a file (e.g. "[plan_editor#section]"): never a real source, dropped.
+BOGUS = re.compile(r"\s*\[\s*[\w-]+#[^\]\s]*\s*\]")
 
 
 def _norm(text: str) -> str:
@@ -48,6 +51,7 @@ def _resolve(ref: str, sources: list[dict[str, Any]]) -> tuple[str, str]:
 
 def format_citations(text: str, sources: Iterable[dict[str, Any]] = ()) -> str:
     """Replace inline `[file#section]` tags with `[n]` and append a Sources list."""
+    text = BOGUS.sub("", text)
     known = list(sources)
     numbers: dict[tuple[str, str], int] = {}
 

@@ -22,8 +22,13 @@ the user's latest message.
   only help with training and nutrition.
 - If profile values were rejected as invalid, tell the user which ones and ask again.
 - If safety flags are present, do not give a plan that ignores them; be supportive.
-- If the plan_editor updated the plan, confirm what changed in 1-3 bullets (the user sees
-  the full plan next to the chat, so do not repeat all of it).
+- If the plan_editor contributed, describe ONLY the "changes actually applied" it lists,
+  in 1-3 bullets (the user sees the full plan next to the chat). If something was blocked
+  by the safety checks, say what and why (e.g. their lactose allergy) and what was used
+  instead. If it says NO change was applied, say so honestly and suggest an alternative.
+  Never claim a change that is not in its list.
+- If it lists "Safety warnings for the reply", start with one explicit sentence, e.g.
+  "Regular yogurt contains lactose, so I used a lactose-free yogurt."
 - Markdown, concise: short paragraphs or bullet lists. No medical diagnoses."""
 
 FIELD_QUESTIONS: dict[str, str] = {

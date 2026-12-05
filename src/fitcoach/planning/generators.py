@@ -27,6 +27,7 @@ from fitcoach.domain import (
     MacroResult,
     NutritionPlan,
     PlannedMeal,
+    RecipeUse,
     Source,
     TrainingDay,
     TrainingPlan,
@@ -40,6 +41,7 @@ from fitcoach.planning.checks import (
     training_issues,
 )
 from fitcoach.rag.retriever import HybridRetriever, RetrievedChunk, SearchFilters
+from fitcoach.recipes import Recipe, RecipeBook, get_recipe_book
 from fitcoach.tools.nutrition import MacroInput, MealSplitInput, compute_macros, compute_meal_split
 
 log = logging.getLogger(__name__)
@@ -51,6 +53,10 @@ class MealDraft(BaseModel):
         description="Descriptive name, e.g. 'Breakfast', 'Lunch', 'Post-workout snack'."
     )
     items: list[FoodItem] = Field(description="2-6 foods with portions.")
+    recipe: str | None = Field(
+        default=None,
+        description="Id of a cookbook recipe used for this meal, or null for a simple meal.",
+    )
 
 
 class MealPlanDraft(BaseModel):
@@ -73,7 +79,12 @@ and vary.
 - Prefer the user's favourite foods when they fit the targets; otherwise use simple,
   affordable foods. Portions in grams or household measures.
 - Name meals by time of day (Breakfast, Lunch, Snack, Dinner...), not "Meal 1".
-- Use the knowledge passages for food choices; keep tips short and practical."""
+- Use the knowledge passages for food choices; keep tips short and practical.
+- Cookbook: you may use a listed recipe for a meal whose kcal target it fits (set
+  `recipe` to its id and list its main ingredients in items; the portions are scaled
+  for you). Use recipes for at most half of the meals, matching the meal type (breakfast
+  recipes at breakfast, desserts as a snack), and never a recipe that is not listed.
+  When the user asks for a recipe, use a listed one that fits the meal they named."""
 
 TRAINING_PROMPT = """You are a strength coach writing a weekly training plan.
 - Exactly one entry per training day; 4-7 exercises per day (compound lifts first).
@@ -97,10 +108,12 @@ def _sources(chunks: list[RetrievedChunk]) -> list[Source]:
 
 
 async def _search_all(
-    retriever: HybridRetriever, queries: list[tuple[str, SearchFilters | None]]
+    retriever: HybridRetriever,
+    queries: list[tuple[str, SearchFilters | None]],
+    top_k: int = 2,
 ) -> list[RetrievedChunk]:
     results = await asyncio.gather(
-        *(retriever.search(q, f, top_k=2) for q, f in queries), return_exceptions=True
+        *(retriever.search(q, f, top_k=top_k) for q, f in queries), return_exceptions=True
     )
     chunks: dict[tuple[str, str], RetrievedChunk] = {}
     for result in results:
@@ -118,15 +131,20 @@ async def _draft[T: BaseModel](
     messages: list[BaseMessage],
     check: Any,
     attempts: int,
-) -> tuple[T, list[str]]:
-    """Ask for a draft; on failed checks, send the problems back and try again."""
+) -> tuple[T, list[str], list[str]]:
+    """Ask for a draft; on failed checks, send the problems back and try again.
+
+    Returns the last draft, its remaining issues and every issue seen on the way (so the
+    user can be told what was blocked, e.g. a food they asked for and are allergic to)."""
     structured = llm.with_structured_output(schema)
     draft: T | None = None
     issues: list[str] = []
+    seen: list[str] = []
     for _ in range(max(attempts, 1)):
         raw = await structured.ainvoke(messages)
         draft = raw if isinstance(raw, schema) else schema.model_validate(raw)
         issues = check(draft)
+        seen.extend(i for i in issues if i not in seen)
         if not issues:
             break
         log.info("%s draft rejected: %s", schema.__name__, issues)
@@ -137,11 +155,74 @@ async def _draft[T: BaseModel](
                 + draft.model_dump_json()
                 + "\n\nIt breaks these rules:\n- "
                 + "\n- ".join(issues)
-                + "\nReturn the complete corrected plan."
+                + "\nReturn the complete corrected plan. If the user asked for a forbidden "
+                "food, use a safe version that keeps the spirit of the request (e.g. a "
+                "lactose-free, gluten-free or plant-based alternative)."
             ),
         ]
     assert draft is not None
-    return draft, issues
+    return draft, issues, seen
+
+
+def _blocked(seen: list[str], marker: str) -> list[str]:
+    return [i for i in seen if marker in i]
+
+
+def _target_indexes(names: list[str], targets: list[str] | None) -> set[int]:
+    if not targets:
+        return set()
+    wanted = [t.lower().strip() for t in targets if t.strip()]
+    return {
+        i
+        for i, name in enumerate(names)
+        if any(t in name.lower() or name.lower() in t for t in wanted)
+    }
+
+
+# ---------------------------------------------------------------------------- recipes
+async def recipe_options(
+    retriever: HybridRetriever, book: RecipeBook, profile: UserProfile, rules: list[Any]
+) -> list[Recipe]:
+    """Safe cookbook recipes, the ones the knowledge base ranks best for the user first.
+
+    Retrieval (category "recipes") orders them by meaning — favourite foods, goal, meal
+    type; the safety rules then drop any recipe with a forbidden ingredient."""
+    likes = ", ".join(profile.favorite_foods[:5]) or "simple foods"
+    hits = await _search_all(
+        retriever,
+        [
+            (f"high-protein breakfast recipe with {likes}", SearchFilters(category="recipes")),
+            (f"lunch or dinner recipe with {likes}", SearchFilters(category="recipes")),
+            ("sweet high-protein snack or dessert recipe", SearchFilters(category="recipes")),
+        ],
+        top_k=4,
+    )
+    ranked = [h.file.removeprefix("recipes/").removesuffix(".md") for h in hits]
+    safe = {r.id: r for r in book.safe(rules)}
+    order = [i for i in ranked if i in safe] + [i for i in safe if i not in ranked]
+    return [safe[i] for i in order]
+
+
+def _use_recipe(
+    book: RecipeBook, meal: MealDraft, kcal: int, allowed: dict[str, Recipe]
+) -> tuple[list[FoodItem], RecipeUse | None, str | None]:
+    """Replace a meal's items with the scaled recipe. Returns (items, recipe, issue)."""
+    if not meal.recipe:
+        return meal.items, None, None
+    recipe = allowed.get(meal.recipe.strip().lower())
+    if recipe is None:
+        return meal.items, None, f"{meal.name}: recipe '{meal.recipe}' is not in the list"
+    if not recipe.fits(kcal):
+        return (
+            meal.items,
+            None,
+            (
+                f"{meal.name}: recipe '{recipe.id}' ({recipe.per_serving.kcal} kcal) cannot be "
+                f"scaled to {kcal} kcal; pick another recipe or a simple meal"
+            ),
+        )
+    items, use = book.scale(recipe, kcal)
+    return items, use, None
 
 
 # ---------------------------------------------------------------------------- nutrition
@@ -156,7 +237,13 @@ async def plan_nutrition(
     attempts: int = 2,
     change: str | None = None,
     current: NutritionPlan | None = None,
+    target_meals: list[str] | None = None,
+    report: list[str] | None = None,
+    book: RecipeBook | None = None,
 ) -> NutritionPlan:
+    """Build (or edit) the meal plan. On an edit with `target_meals`, every other meal is
+    copied unchanged from `current`, so the model cannot drift on meals the user did not
+    mention. Blocked foods and repairs are appended to `report`."""
     macros = macros_for(profile)
     n_meals = profile.meals_per_day or 4
     split = compute_meal_split(
@@ -166,13 +253,21 @@ async def plan_nutrition(
     ).meals
     rules = food_rules(profile)
     diet = profile.diet or "omnivore"
-    chunks = await _search_all(
-        retriever,
-        [
-            (f"best protein sources for a {diet} diet", SearchFilters(category="nutrition")),
-            (f"nutrition and meal timing for {profile.goal}", SearchFilters(category="nutrition")),
-        ],
+    book = book or get_recipe_book()
+    chunks, options = await asyncio.gather(
+        _search_all(
+            retriever,
+            [
+                (f"best protein sources for a {diet} diet", SearchFilters(category="nutrition")),
+                (
+                    f"nutrition and meal timing for {profile.goal}",
+                    SearchFilters(category="nutrition"),
+                ),
+            ],
+        ),
+        recipe_options(retriever, book, profile, rules),
     )
+    allowed = {r.id: r for r in options}
     brief = {
         "profile": profile.describe(),
         "daily_targets": macros.model_dump(
@@ -181,34 +276,86 @@ async def plan_nutrition(
         "meals": [f"meal {m.meal}: ~{m.kcal} kcal, ~{m.protein_g} g protein" for m in split],
         "forbidden_foods": [f"{', '.join(r.terms[:12])} ({r.reason})" for r in rules] or "none",
         "favourite_foods": profile.favorite_foods or "not given",
+        "cookbook_recipes": [r.summary() for r in options] or "none fit this user",
     }
     request = f"Write the meal plan.\n{json.dumps(brief, indent=1)}"
+    keep: dict[int, MealDraft] = {}
     if change and current:
+        targets = _target_indexes([m.name for m in current.meals], target_meals)
+        if targets and len(current.meals) == n_meals:
+            keep = {
+                i: MealDraft(name=m.name, items=m.items, recipe=m.recipe.id if m.recipe else None)
+                for i, m in enumerate(current.meals)
+                if i not in targets
+            }
+        only = (
+            "Change ONLY these meals: "
+            + ", ".join(current.meals[i].name for i in sorted(targets))
+            + ". Copy every other meal exactly."
+            if keep
+            else "Change only what is needed; keep the rest."
+        )
         request += (
             "\n\nThis is an EDIT of the user's current meal plan:\n"
-            + json.dumps([m.model_dump(include={"name", "items"}) for m in current.meals])
-            + f"\nRequested change: {change}\nChange only what is needed; keep the rest."
+            + json.dumps(
+                [
+                    {**m.model_dump(include={"name", "items"}), "recipe": m.recipe and m.recipe.id}
+                    for m in current.meals
+                ]
+            )
+            + f"\nRequested change: {change}\n{only}"
         )
     messages: list[BaseMessage] = [
         SystemMessage(MEAL_PROMPT),
         HumanMessage(f"{request}\n\nKnowledge passages:\n{_passages(chunks)}"),
     ]
-    draft, issues = await _draft(
-        llm,
-        MealPlanDraft,
-        messages,
-        lambda d: meal_issues([m.items for m in d.meals], n_meals, rules),
-        attempts,
-    )
+
+    def merged(d: MealPlanDraft) -> list[MealDraft]:
+        if not keep or len(d.meals) != n_meals:
+            return d.meals
+        return [keep.get(i, meal) for i, meal in enumerate(d.meals)]
+
+    def resolved(d: MealPlanDraft) -> list[tuple[list[FoodItem], RecipeUse | None, str | None]]:
+        return [
+            _use_recipe(book, meal, target.kcal, allowed)
+            for target, meal in zip(split, merged(d), strict=False)
+        ]
+
+    max_recipes = None if change else max(1, n_meals // 2)  # a survey build stays varied
+
+    def check(d: MealPlanDraft) -> list[str]:
+        meals = resolved(d)
+        problems = [issue for _, _, issue in meals if issue]
+        used = sum(1 for _, recipe, _ in meals if recipe)
+        if max_recipes is not None and used > max_recipes:
+            problems.append(
+                f"{used} meals use a cookbook recipe; use one for at most {max_recipes} meals "
+                "and write simple meals for the others"
+            )
+        return problems + meal_issues([items for items, _, _ in meals], n_meals, rules)
+
+    draft, issues, seen = await _draft(llm, MealPlanDraft, messages, check, attempts)
+    if report is not None:
+        report.extend(f"Blocked by the safety checks: {i}" for i in _blocked(seen, "forbidden"))
 
     tips = list(draft.tips[:4])
     meals: list[PlannedMeal] = []
-    for target, meal in zip(split, draft.meals, strict=False):
-        items, removed = scrub_items(meal.items, rules)
+    for target, meal, (raw_items, recipe, _) in zip(
+        split, merged(draft), resolved(draft), strict=False
+    ):
+        items, removed = scrub_items(raw_items, rules)
         if removed:
             tips.append("Removed for your safety: " + ", ".join(removed) + ".")
+            if report is not None:
+                report.append(f"Removed from {meal.name}: " + ", ".join(removed))
         meals.append(
-            PlannedMeal(name=meal.name, items=items, kcal=target.kcal, protein_g=target.protein_g)
+            PlannedMeal(
+                name=meal.name,
+                items=items,
+                kcal=recipe.kcal if recipe else target.kcal,
+                protein_g=recipe.protein_g if recipe else target.protein_g,
+                recipe=recipe,
+            )
         )
     if len(meals) < n_meals:  # the model returned too few meals: keep the totals honest
         tips.append(f"Only {len(meals)} meals were planned; spread the remaining target evenly.")
@@ -225,6 +372,7 @@ async def plan_training(
     attempts: int = 2,
     change: str | None = None,
     current: TrainingPlan | None = None,
+    report: list[str] | None = None,
 ) -> TrainingPlan:
     level = profile.experience or "beginner"
     days = profile.days_per_week or 3
@@ -259,9 +407,11 @@ async def plan_training(
         SystemMessage(TRAINING_PROMPT),
         HumanMessage(f"{request}\n\nKnowledge passages:\n{_passages(chunks)}"),
     ]
-    draft, issues = await _draft(
+    draft, issues, seen = await _draft(
         llm, TrainingDraft, messages, lambda d: training_issues(d.days, profile), attempts
     )
+    if report is not None:
+        report.extend(f"Blocked by the safety checks: {i}" for i in _blocked(seen, "needs a"))
     clean_days, removed = scrub_training(draft.days, profile)
     progression = draft.progression
     if removed:

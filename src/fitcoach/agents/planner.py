@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from fitcoach.config import Settings
 from fitcoach.domain import Contribution, FitnessPlan, NutritionPlan, TrainingPlan, UserProfile
 from fitcoach.graph.state import FitCoachState
+from fitcoach.planning.checks import food_rules
 from fitcoach.planning.generators import macros_for, plan_nutrition, plan_training
 from fitcoach.rag.retriever import HybridRetriever
 
@@ -37,7 +38,10 @@ def outline(plan: FitnessPlan) -> str:
     """Short text version of a plan for prompts and contributions."""
     m = plan.nutrition.macros
     meals = "; ".join(
-        f"{meal.name}: " + ", ".join(f"{i.food} ({i.amount})" for i in meal.items)
+        f"{meal.name}"
+        + (f" [recipe: {meal.recipe.title}]" if meal.recipe else "")
+        + ": "
+        + ", ".join(f"{i.food} ({i.amount})" for i in meal.items)
         for meal in plan.nutrition.meals
     )
     days = "; ".join(
@@ -115,12 +119,74 @@ def make_plan_finalize_node() -> Any:
 class PlanEditScope(BaseModel):
     nutrition: bool = Field(description="The meal plan must change.")
     training: bool = Field(description="The training plan must change.")
-    summary: str = Field(description="One short sentence describing the change, for a changelog.")
+    meals: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Names of the meals to change, copied exactly from the plan (e.g. ['Afternoon "
+            "Snack']). Empty if the change affects every meal or no meal."
+        ),
+    )
+    summary: str = Field(description="One short sentence describing the requested change.")
 
 
 EDITOR_PROMPT = """You maintain the user's fitness plan. Decide which part of the plan the \
 requested change affects (nutrition = meals and foods; training = days, exercises, sets).
-Mark both only if the request really touches both."""
+Mark both only if the request really touches both. List the meals the request is about, \
+using their exact names; follow-ups like "I prefer yogurt" refer to the meal discussed in \
+the recent conversation."""
+
+
+def _foods(meal: Any) -> list[str]:
+    return [i.food for i in meal.items]
+
+
+def _names(day: Any) -> list[str]:
+    return [e.name for e in day.exercises]
+
+
+def _delta(label: str, old: list[str], new: list[str]) -> str | None:
+    old_l, new_l = {o.lower() for o in old}, {n.lower() for n in new}
+    added = [n for n in new if n.lower() not in old_l]
+    removed = [o for o in old if o.lower() not in new_l]
+    if not added and not removed:
+        return None
+    parts = []
+    if added:
+        parts.append("added " + ", ".join(added))
+    if removed:
+        parts.append("removed " + ", ".join(removed))
+    return f"{label}: " + "; ".join(parts)
+
+
+def plan_changes(old: FitnessPlan, new: FitnessPlan) -> list[str]:
+    """What really changed between two plans (computed, never taken from the LLM)."""
+    changes: list[str] = []
+    om, nm = old.nutrition.macros, new.nutrition.macros
+    if om.target_kcal != nm.target_kcal or om.protein_g != nm.protein_g:
+        changes.append(
+            f"Daily target: {om.target_kcal} → {nm.target_kcal} kcal, "
+            f"protein {om.protein_g} → {nm.protein_g} g"
+        )
+    if len(old.nutrition.meals) != len(new.nutrition.meals):
+        changes.append(f"Meals per day: {len(old.nutrition.meals)} → {len(new.nutrition.meals)}")
+    for o, n in zip(old.nutrition.meals, new.nutrition.meals, strict=False):
+        old_r, new_r = o.recipe.title if o.recipe else None, n.recipe.title if n.recipe else None
+        if old_r != new_r:
+            changes.append(
+                f"{n.name}: now the {new_r} recipe"
+                if new_r
+                else f"{n.name}: replaced the {old_r} recipe with " + ", ".join(_foods(n))
+            )
+        elif delta := _delta(n.name, _foods(o), _foods(n)):
+            changes.append(delta)
+    if len(old.training.days) != len(new.training.days):
+        changes.append(f"Training days: {len(old.training.days)} → {len(new.training.days)}")
+    if old.training.split != new.training.split:
+        changes.append(f"Split: {old.training.split} → {new.training.split}")
+    for od, nd in zip(old.training.days, new.training.days, strict=False):
+        if delta := _delta(nd.title, _names(od), _names(nd)):
+            changes.append(delta)
+    return changes
 
 
 def make_plan_editor_node(
@@ -140,10 +206,17 @@ def make_plan_editor_node(
 
         plan = FitnessPlan.model_validate(raw_plan)
         profile = _profile(state)
+        recent = "\n".join(
+            f"{type(m).__name__.removesuffix('Message')}: {str(m.content)[:300]}"
+            for m in state.get("messages", [])[-5:]
+        )
         raw = await scoper.ainvoke(
             [
                 SystemMessage(EDITOR_PROMPT),
-                HumanMessage(f"Current plan: {outline(plan)}\n\nRequested change: {instruction}"),
+                HumanMessage(
+                    f"Current plan: {outline(plan)}\n\nRecent conversation:\n{recent}\n\n"
+                    f"Requested change: {instruction}"
+                ),
             ]
         )
         scope = raw if isinstance(raw, PlanEditScope) else PlanEditScope.model_validate(raw)
@@ -161,36 +234,67 @@ def make_plan_editor_node(
             redo_nutrition, redo_training = True, True  # unclear request: let both try
 
         attempts = settings.plan_max_attempts
+        report: list[str] = []
+        # Targeted edit only when the numbers did not move (otherwise every meal is resized).
+        targets = scope.meals if not numbers_moved else None
         nutrition, training = await asyncio.gather(  # both sides in parallel when needed
-            plan_nutrition(llm, retriever, profile, attempts, instruction, plan.nutrition)
+            plan_nutrition(
+                llm, retriever, profile, attempts, instruction, plan.nutrition, targets, report
+            )
             if redo_nutrition
             else _same(plan.nutrition),
-            plan_training(llm, retriever, profile, attempts, instruction, plan.training)
+            plan_training(llm, retriever, profile, attempts, instruction, plan.training, report)
             if redo_training
             else _same(plan.training),
         )
-
-        version = plan.version + 1
-        new_plan = FitnessPlan(
-            version=version,
-            nutrition=nutrition,
-            training=training,
-            changelog=[*plan.changelog, f"v{version}: {scope.summary}"],
-        )
+        candidate = plan.model_copy(update={"nutrition": nutrition, "training": training})
+        changes = plan_changes(plan, candidate)
         changed = [n for n, f in (("nutrition", redo_nutrition), ("training", redo_training)) if f]
+        blocked = "\n".join(f"- {r}" for r in report) or "- nothing"
+        # Deterministic warning: the request itself names a food that breaks a rule
+        # (e.g. "yogurt" with a lactose allergy) → the reply must say a safe version was used.
+        conflicts = [
+            f"- the user asked for '{term}', which conflicts with their {rule.reason}: "
+            "warn them, and point out the safe version used (e.g. lactose-free) if any"
+            for rule in food_rules(profile)
+            if (term := rule.violates(instruction))
+        ]
+        if conflicts:
+            blocked += "\nSafety warnings for the reply:\n" + "\n".join(conflicts)
+
+        if not changes:  # be honest: no new version for a plan that did not change
+            content = (
+                f"Requested: {scope.summary}\nNO change was applied to the plan.\n"
+                f"Blocked by the safety checks:\n{blocked}"
+            )
+            update: dict[str, Any] = {}
+        else:
+            version = plan.version + 1
+            new_plan = candidate.model_copy(
+                update={
+                    "version": version,
+                    "changelog": [*plan.changelog, f"v{version}: " + "; ".join(changes)[:240]],
+                }
+            )
+            content = (
+                f"Requested: {scope.summary}\nPlan updated to v{version}. Changes actually "
+                "applied:\n"
+                + "\n".join(f"- {c}" for c in changes)
+                + f"\nBlocked by the safety checks:\n{blocked}"
+            )
+            update = {
+                "plan": new_plan.model_dump(),
+                "plan_changed": True,
+                "macros": new_plan.nutrition.macros.model_dump(),
+            }
         contribution = Contribution(
             agent="plan_editor",
             instruction=instruction,
-            content=(
-                f"Plan updated to v{version} ({' and '.join(changed)} regenerated): "
-                f"{scope.summary}\nNew plan: {outline(new_plan)}"
-            ),
+            content=content,
             tools_used=[f"plan_{name}" for name in changed],
         )
         return {
-            "plan": new_plan.model_dump(),
-            "plan_changed": True,
-            "macros": new_plan.nutrition.macros.model_dump(),
+            **update,
             "contributions": [*state.get("contributions", []), contribution.model_dump()],
         }
 

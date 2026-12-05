@@ -11,6 +11,7 @@ from fitcoach.config import Settings
 from fitcoach.domain import FoodItem, IntakeForm, PlannedExercise, TrainingDay, UserProfile
 from fitcoach.planning.checks import food_rules, item_violation, meal_issues, training_issues
 from fitcoach.rag.retriever import HybridRetriever
+from fitcoach.service import ChatService
 from fitcoach.tools.nutrition import MacroInput, compute_macros
 from tests.fakes import ScriptedChatModel
 from tests.test_graph import EMPTY, route, service
@@ -182,7 +183,7 @@ async def test_chat_edits_the_plan(retriever: HybridRetriever, settings: Setting
 
     assert res.route == ["plan_editor", "synthesizer", "guardrail"]
     assert res.plan is not None and res.plan.version == 2 and res.plan_changed
-    assert res.plan.changelog[-1] == "v2: No more tofu"
+    assert res.plan.changelog[-1] == "v2: Dinner: removed tofu"  # computed, not LLM-claimed
     assert res.profile.disliked_foods == ["tofu"]
     # GOOD_MEALS still has tofu twice: after the retry, the dislike rule removed it
     assert not any(i.food == "tofu" for m in res.plan.nutrition.meals for i in m.items)
@@ -200,3 +201,81 @@ async def test_edit_without_plan_is_redirected(
     res = await service(llm, retriever, settings).chat("p3", "swap the oats in my plan")
     assert res.route == ["synthesizer", "guardrail"]
     assert res.plan is None and not res.plan_changed
+
+
+def test_safe_versions_pass_the_right_rules() -> None:
+    def bad(food: str, **profile: Any) -> bool:
+        rules = food_rules(UserProfile(**profile))
+        return item_violation(FoodItem(food=food, amount="1"), rules) is not None
+
+    assert not bad("lactose-free Greek yogurt", allergies=["lactose"])
+    assert bad("lactose-free Greek yogurt", allergies=["milk"])  # still dairy
+    assert not bad("gluten-free bread", allergies=["gluten"])
+    assert not bad("vegan cheese", diet="vegan") and bad("cheddar cheese", diet="vegan")
+
+
+async def _planned(
+    llm: ScriptedChatModel, svc_settings: Settings, retriever: HybridRetriever
+) -> ChatService:
+    svc = service(llm, retriever, svc_settings)
+    await svc.build_plan("t", IntakeForm.model_validate(INTAKE))
+    return svc
+
+
+async def test_targeted_edit_keeps_other_meals(
+    retriever: HybridRetriever, settings: Settings
+) -> None:
+    drifted = meal_draft(  # the model rewrites every meal, but only Lunch was requested
+        items("chia pudding", "mango"),
+        items("tempeh", "brown rice", "kale"),
+        items("seitan", "potatoes"),
+    )
+    llm = ScriptedChatModel(
+        by_schema={
+            "MealPlanDraft": [GOOD_MEALS, drifted],
+            "TrainingDraft": [GOOD_TRAINING],
+            "PlanEditScope": [
+                {"nutrition": True, "training": False, "meals": ["Lunch"], "summary": "x"}
+            ],
+            "ProfileUpdate": [{}],
+            "SupervisorDecision": [route("plan_editor", "New lunch"), route("synthesizer")],
+        },
+        chat=["Lunch is now tempeh."],
+    )
+    svc = await _planned(llm, settings, retriever)
+    res = await svc.chat("t", "change my lunch")
+    assert res.plan is not None
+    meals = {m.name: [i.food for i in m.items] for m in res.plan.nutrition.meals}
+    assert meals["Lunch"] == ["tempeh", "brown rice", "kale"]
+    assert meals["Breakfast"] == ["oats", "soy milk", "banana"]  # untouched
+    assert meals["Dinner"] == ["tofu", "quinoa", "broccoli"]  # untouched
+    assert res.plan.changelog[-1].startswith("v2: Lunch: added tempeh")
+
+
+async def test_blocked_request_is_reported_not_claimed(
+    retriever: HybridRetriever, settings: Settings
+) -> None:
+    with_yogurt = meal_draft(
+        items("oats", "soy milk", "banana"),
+        items("lentils", "rice", "spinach"),
+        items("greek yogurt", "honey"),  # vegan user: blocked twice, then removed
+    )
+    llm = ScriptedChatModel(
+        by_schema={
+            "MealPlanDraft": [GOOD_MEALS, with_yogurt, GOOD_MEALS],
+            "TrainingDraft": [GOOD_TRAINING],
+            "PlanEditScope": [
+                {"nutrition": True, "training": False, "meals": ["Dinner"], "summary": "yogurt"}
+            ],
+            "ProfileUpdate": [{}],
+            "SupervisorDecision": [route("plan_editor", "Yogurt for dinner"), route("synthesizer")],
+        },
+        chat=["Yogurt isn't vegan, so nothing changed."],
+    )
+    svc = await _planned(llm, settings, retriever)
+    res = await svc.chat("t", "I want greek yogurt for dinner")
+    assert res.plan is not None and res.plan.version == 1 and not res.plan_changed
+    writer_prompt = str(llm.prompts[-1][-1].content)
+    assert "NO change was applied" in writer_prompt
+    assert "greek yogurt" in writer_prompt and "vegan diet" in writer_prompt
+    assert "asked for 'yogurt', which conflicts with their vegan diet" in writer_prompt

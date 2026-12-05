@@ -5,6 +5,7 @@ Each file starts with YAML front matter:
     ---
     title: Back Squat
     category: technique            # technique | training | routines | nutrition | safety
+                                   # (recipes come from fitcoach.recipes)
     level: [beginner, intermediate, advanced]
     exercises: [squat]
     muscle_groups: [quads, glutes]
@@ -21,7 +22,7 @@ import yaml
 from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
 from pydantic import BaseModel, Field
 
-Category = Literal["technique", "training", "routines", "nutrition", "safety"]
+Category = Literal["technique", "training", "routines", "nutrition", "safety", "recipes"]
 Level = Literal["beginner", "intermediate", "advanced"]
 
 HEADERS = [("#", "h1"), ("##", "h2"), ("###", "h3")]

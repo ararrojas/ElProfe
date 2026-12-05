@@ -91,23 +91,81 @@ def food_row(item: rx.Var[list[str]]) -> rx.Component:
     )
 
 
+def recipe_steps(meal: rx.Var[Meal]) -> rx.Component:
+    return rx.accordion.root(
+        rx.accordion.item(
+            header=rx.hstack(
+                rx.icon("chef-hat", size=14), rx.text("How to make it", size="2"),
+                align="center", spacing="2",
+            ),
+            content=rx.vstack(
+                rx.foreach(
+                    meal.steps,
+                    lambda step, i: rx.hstack(
+                        rx.text(i + 1, ".", size="2", weight="bold",
+                                color=rx.color("accent", 11), min_width="1.2em"),
+                        rx.text(step, size="2", color=rx.color("gray", 12)),
+                        align="start",
+                        spacing="1",
+                    ),
+                ),
+                spacing="2",
+                width="100%",
+            ),
+            value="steps",
+        ),
+        collapsible=True,
+        type="single",
+        variant="ghost",
+        width="100%",
+    )
+
+
 def meal_card(meal: rx.Var[Meal]) -> rx.Component:
+    is_recipe = meal.recipe != ""
     return rx.card(
         rx.vstack(
             rx.hstack(
-                icon_box("utensils", size=16, box="34px"),
+                rx.cond(
+                    is_recipe,
+                    icon_box("chef-hat", size=16, box="34px"),
+                    icon_box("utensils", size=16, box="34px"),
+                ),
                 rx.vstack(
                     rx.text(meal.name, size="3", weight="bold"),
                     rx.text(
-                        "~", meal.kcal, " kcal · ", meal.protein_g, " g protein",
+                        rx.cond(is_recipe, "", "~"), meal.kcal, " kcal · ",
+                        meal.protein_g, " g protein",
+                        rx.cond(is_recipe, rx.text.span(" · ", meal.macros), ""),
                         size="1", color_scheme="gray",
                     ),
                     spacing="0",
                 ),
                 align="center",
             ),
+            rx.cond(
+                is_recipe,
+                rx.vstack(
+                    rx.hstack(
+                        rx.badge(rx.icon("book-open", size=12), "FitCoach recipe",
+                                 variant="soft", radius="full"),
+                        rx.spacer(),
+                        rx.tooltip(
+                            rx.badge(meal.servings, " portion", variant="outline",
+                                     color_scheme="gray"),
+                            content="Recipe portion scaled to this meal's calories",
+                        ),
+                        align="center",
+                        width="100%",
+                    ),
+                    rx.text(meal.recipe, size="3", weight="medium"),
+                    spacing="2",
+                    width="100%",
+                ),
+            ),
             rx.separator(size="4"),
             rx.vstack(rx.foreach(meal.foods, food_row), spacing="2", width="100%"),
+            rx.cond(is_recipe, recipe_steps(meal)),
             spacing="3",
             width="100%",
         ),
@@ -143,7 +201,8 @@ def nutrition_tab() -> rx.Component:
         ),
         rx.text(
             "Calories: ", AppState.formula, " formula (BMR ", AppState.macros["bmr"],
-            " kcal). Meal targets are split evenly; portions are approximate.",
+            " kcal). Meal targets are split evenly; recipe portions are scaled to each "
+            "meal's calories and their macros computed from the ingredients.",
             size="1",
             color_scheme="gray",
         ),

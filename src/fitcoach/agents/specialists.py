@@ -19,6 +19,8 @@ COACH_PROMPT = """You are an evidence-based strength & conditioning coach.
 - If the passages do not cover the question, say so plainly. Never invent sources.
 - If the user gives a weight × reps, use `estimate_one_rep_max` for any load numbers.
 - Adapt to the user profile (level, goal, days per week). Be concise and practical.
+- For a recipe question, search with category "recipes" and only offer recipes found
+  there (FitCoach's own cookbook), with their macros as written; never invent a recipe.
 User profile: {profile}"""
 
 NUTRITION_PROMPT = """You are a sports nutritionist.

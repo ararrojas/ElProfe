@@ -85,6 +85,10 @@ class Meal:
     kcal: int = 0
     protein_g: int = 0
     foods: list[list[str]] = dataclasses.field(default_factory=list)  # [food, amount]
+    recipe: str = ""  # cookbook recipe title, "" for a simple meal
+    servings: str = ""  # e.g. "1.25x"
+    macros: str = ""  # "C 50 g · F 10 g" for recipe meals
+    steps: list[str] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass
@@ -497,6 +501,14 @@ class AppState(rx.State):
                 kcal=meal["kcal"],
                 protein_g=meal["protein_g"],
                 foods=[[i["food"], i["amount"]] for i in meal["items"]],
+                recipe=(meal.get("recipe") or {}).get("title", ""),
+                servings=f"{(meal.get('recipe') or {}).get('servings', 1):g}x",
+                macros=(
+                    f"C {meal['recipe']['carbs_g']} g · F {meal['recipe']['fat_g']} g"
+                    if meal.get("recipe")
+                    else ""
+                ),
+                steps=list((meal.get("recipe") or {}).get("steps", [])),
             )
             for meal in nutrition["meals"]
         ]

@@ -86,7 +86,7 @@ docker compose ps                      # what is running
 docker compose logs -f api             # follow the API logs
 docker compose restart api             # restart the API (sessions survive: they are in Redis)
 docker compose up -d --build api ui    # rebuild after changing the code
-docker compose run --rm ingest         # re-index after editing data/knowledge/
+docker compose run --rm ingest         # re-index after editing data/knowledge/ or data/recipes/
 docker compose down                    # stop everything, keep the data
 docker compose down -v                 # stop and delete all data (sessions, index, traces)
 ```
@@ -207,7 +207,10 @@ src/fitcoach/
   rag/               corpus loader, embeddings (fastembed), hybrid retriever, ingest
   api/               FastAPI app, schemas, Redis rate limiter
   planning/          plan generators (RAG + LLM draft) and deterministic plan checks
+  recipes.py         FitCoach cookbook: macros from ingredients, portion scaling, safety
 data/knowledge/      21 Markdown docs with YAML front matter
+data/recipes/        9 FitCoach recipes (front matter: meal types, servings, ingredients in g)
+data/ingredients.yaml  nutrition facts per 100 g used to compute every recipe's macros
 ui/                  Reflex web client (own container and dependencies)
 tests/               offline: scripted LLM + in-memory Qdrant + InMemorySaver
 scripts/system_tests.py   5+ end-to-end runs against the live stack (→ Phoenix)
@@ -231,6 +234,7 @@ scripts/system_tests.py   5+ end-to-end runs against the live stack (→ Phoenix
 | **LLM drafts, code checks** | Allergies and equipment are safety rules: they are checked deterministically after every draft, sent back as feedback once, then repaired by code. |
 | **Survey as a typed form, not a chat** | Baseline data is validated by Pydantic before any LLM call: no extraction errors, and the chat stays for what language is good at (changes and questions). |
 | **Versioned plan in the checkpoint** | Every edit is plan v+1 with a changelog entry; the plan survives restarts with the rest of the session. |
+| **Recipes: macros by code, portions scaled** | Recipe calories are computed from `data/ingredients.yaml`, never typed by hand. The planner may pick a recipe for a meal; code scales every ingredient to that meal's calorie target (0.5–2×) and recomputes the macros, after the same allergy/diet/dislike rules (including hidden allergens such as barley malt in cornflakes). Recipes are also indexed in Qdrant (`category: recipes`) and ranked by retrieval. To add one, drop a Markdown file in `data/recipes/` and re-run ingest. |
 | **The UI is a thin client** | The API is the product; the UI is just another consumer, like the tests. |
 
 ## API

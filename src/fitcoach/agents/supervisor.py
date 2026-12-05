@@ -42,12 +42,15 @@ SUPERVISOR_PROMPT = """You are the SUPERVISOR of a fitness coaching team. Decide
 Team:
 - coach: training expert. Searches the knowledge base for exercise technique, rep/rest
   schemes, progression, weekly routines and safety; can estimate a 1RM from weight × reps.
+  Also searches the FitCoach cookbook for recipe questions when the user has no plan.
 - nutrition: computes calories and macros with deterministic tools and splits them into
   meals. Every calorie or macro NUMBER must come from this agent.
 - plan_editor: changes the user's saved plan (meals, foods, portions, exercises, training
   days, goal). Choose it whenever the user asks to modify, swap, add or remove something
   in their plan, or gives new data that should update it (new weight, goal, allergy,
   equipment, days per week). It regenerates the plan with the same safety checks.
+  Asking for one of FitCoach's recipes for a meal ("give me a recipe for dinner") is a
+  change: plan_editor puts a cookbook recipe, scaled to that meal's calories, in the plan.
 - synthesizer: writes the final answer. Choose it when every part of the user's request
   is covered by contributions, or when the message needs no specialist (greeting,
   thanks, off-topic, or only asks for personal data).
