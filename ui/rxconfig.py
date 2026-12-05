@@ -4,7 +4,7 @@ import reflex as rx
 from reflex.plugins.sitemap import SitemapPlugin
 
 config = rx.Config(
-    app_name="fitcoach_ui",
+    app_name="profe_ui",
     # Single-port mode: frontend and the Reflex state backend share :3000.
     frontend_port=3000,
     backend_port=3000,

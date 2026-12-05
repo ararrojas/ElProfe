@@ -11,11 +11,11 @@ import uuid
 
 import pytest
 
-from fitcoach.config import Settings
-from fitcoach.graph.builder import build_graph
-from fitcoach.graph.checkpointer import open_checkpointer
-from fitcoach.rag.retriever import HybridRetriever
-from fitcoach.service import ChatService
+from profe.config import Settings
+from profe.graph.builder import build_graph
+from profe.graph.checkpointer import open_checkpointer
+from profe.rag.retriever import HybridRetriever
+from profe.service import ChatService
 from tests.fakes import ScriptedChatModel, tool_call
 from tests.test_graph import PROFILE_78KG, route
 

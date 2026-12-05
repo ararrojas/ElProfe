@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from fitcoach.rag.corpus import chunk_document, load_corpus, split_front_matter
-from fitcoach.rag.retriever import HybridRetriever, SearchFilters
+from profe.rag.corpus import chunk_document, load_corpus, split_front_matter
+from profe.rag.retriever import HybridRetriever, SearchFilters
 from tests.conftest import KNOWLEDGE
 
 

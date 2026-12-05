@@ -8,11 +8,11 @@ import pytest
 from fastapi import FastAPI
 from langgraph.checkpoint.memory import InMemorySaver
 
-from fitcoach.api.main import create_app
-from fitcoach.config import Settings
-from fitcoach.graph.builder import build_graph
-from fitcoach.rag.retriever import HybridRetriever
-from fitcoach.service import ChatService
+from profe.api.main import create_app
+from profe.config import Settings
+from profe.graph.builder import build_graph
+from profe.rag.retriever import HybridRetriever
+from profe.service import ChatService
 from tests.fakes import ScriptedChatModel, tool_call
 from tests.test_graph import PROFILE_78KG, route
 

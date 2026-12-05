@@ -3,15 +3,15 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from fitcoach.agents.specialist import execute_tool
-from fitcoach.tools.nutrition import (
+from profe.agents.specialist import execute_tool
+from profe.tools.nutrition import (
     MacroInput,
     MealSplitInput,
     compute_macros,
     compute_meal_split,
     nutrition_tools,
 )
-from fitcoach.tools.training import OneRepMaxInput, compute_one_rep_max
+from profe.tools.training import OneRepMaxInput, compute_one_rep_max
 
 REFERENCE = {
     "weight_kg": 78,

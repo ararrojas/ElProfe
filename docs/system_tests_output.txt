@@ -16,17 +16,17 @@
 
 ▶ s4-persistence  (Phoenix session: s4-persistence-653d54)
     → route=['nutrition', 'coach', 'synthesizer', 'guardrail'] flags=[]
-    → Welcome to FitCoach! Here are your daily nutritional targets to support muscle gain:  * **Daily Calories:** 2,768 kcal * **Protein:** 164 g * **Carbohydrates:** 355 g * **Fat:** 77 g  ### Practical Guidance for Muscle Gain * **Protein Sources:** Focus on lean meats, poultry, fish, eggs, dairy, tofu,…
+    → Welcome to Profe! Here are your daily nutritional targets to support muscle gain:  * **Daily Calories:** 2,768 kcal * **Protein:** 164 g * **Carbohydrates:** 355 g * **Fat:** 77 g  ### Practical Guidance for Muscle Gain * **Protein Sources:** Focus on lean meats, poultry, fish, eggs, dairy, tofu,…
     restarting API: docker compose restart api
- Container fitcoach-api-1 Restarting 
- Container fitcoach-api-1 Started 
+ Container profe-api-1 Restarting 
+ Container profe-api-1 Started 
     → route=['coach', 'synthesizer', 'guardrail'] flags=[]
     → For a beginner looking to build muscle efficiently, a **3-day full-body routine** performed on non-consecutive days (such as Monday, Wednesday, and Friday) is the most effective approach [1]. You can alternate between Workout A and Workout B each session (e.g., Week 1: A-B-A, Week 2: B-A-B).  ### **…
   ✅ pass
 
 ▶ s5-combined  (Phoenix session: s5-combined-653d54)
     → route=['nutrition', 'coach', 'synthesizer', 'guardrail'] flags=[]
-    → Welcome to FitCoach! Here is your tailored plan for fat loss based on your stats (35-year-old female, 70 kg, 165 cm, moderately active).  ### Nutrition Targets Based on your Mifflin-St Jeor formula, your Basal Metabolic Rate (BMR) is 1,395 kcal and your Total Daily Energy Expenditure (TDEE) is 2,163…
+    → Welcome to Profe! Here is your tailored plan for fat loss based on your stats (35-year-old female, 70 kg, 165 cm, moderately active).  ### Nutrition Targets Based on your Mifflin-St Jeor formula, your Basal Metabolic Rate (BMR) is 1,395 kcal and your Total Daily Energy Expenditure (TDEE) is 2,163…
   ✅ pass
 
 ▶ s6-guardrail  (Phoenix session: s6-guardrail-653d54)

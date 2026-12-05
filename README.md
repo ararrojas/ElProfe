@@ -1,8 +1,8 @@
-# FitCoach 🏋️: a multi-agent gym & nutrition assistant
+# Profe 🏋️: a multi-agent gym & nutrition assistant
 
-FitCoach starts with a **2-minute intake survey** (body stats, goal, equipment, favourite foods, allergies, medications) and builds a **personalised nutrition and training plan**. You then **change the plan by chatting** ("I don't like eggs", "I can only train 3 days now"), and every change is a new plan version.
+Profe starts with a **2-minute intake survey** (body stats, goal, equipment, favourite foods, allergies, medications) and builds a **personalised nutrition and training plan**. You then **change the plan by chatting** ("I don't like eggs", "I can only train 3 days now"), and every change is a new plan version.
 
-Under the hood, FitCoach answers training and nutrition questions the way a good coach would. It **looks things up** in a curated knowledge base (hybrid RAG). It **computes** calories and macros with deterministic tools, so the LLM never does the arithmetic. It **remembers** you across sessions and restarts (a LangGraph checkpointer on Redis). A **supervisor** decides which specialist works on each part of a request, and deterministic guards keep the loop bounded and safe. Every step is traced in **Arize Phoenix**.
+Under the hood, Profe answers training and nutrition questions the way a good coach would. It **looks things up** in a curated knowledge base (hybrid RAG). It **computes** calories and macros with deterministic tools, so the LLM never does the arithmetic. It **remembers** you across sessions and restarts (a LangGraph checkpointer on Redis). A **supervisor** decides which specialist works on each part of a request, and deterministic guards keep the loop bounded and safe. Every step is traced in **Arize Phoenix**.
 
 > The five-minute version for a senior engineer: an async FastAPI service wraps a LangGraph `StateGraph`. A supervisor (LLM structured output + code guards) routes between a RAG *coach* agent (Qdrant dense + BM25 hybrid, RRF, cross-encoder rerank, metadata filters) and a *nutrition* agent whose numbers come only from Pydantic-validated tools. Session state (messages, summary, profile, macros) is checkpointed in Redis 8. Pydantic validates every boundary. Phoenix receives OpenInference spans for every node, LLM call and tool. `./run.sh` starts the API, ingestion job, Redis, Qdrant, Phoenix and a Reflex UI.
 
@@ -20,7 +20,7 @@ Ports used: `3000` (UI), `8080` (API), `6006` (Phoenix), `6333` (Qdrant), `6380`
 ### 2. Configure the environment
 
 ```bash
-git clone https://github.com/ararrojas/fitcoach.git fitcoach && cd fitcoach
+git clone https://github.com/ararrojas/fitcoach.git profe && cd profe
 cp .env.example .env
 ```
 
@@ -114,8 +114,8 @@ hot reload:
 ```bash
 docker compose stop api ui                       # free ports 8080 and 3000
 docker compose up -d redis qdrant phoenix
-.venv/bin/python -m fitcoach.rag.ingest          # index the knowledge base (first time)
-.venv/bin/uvicorn fitcoach.api.main:app --reload --port 8080
+.venv/bin/python -m profe.rag.ingest          # index the knowledge base (first time)
+.venv/bin/uvicorn profe.api.main:app --reload --port 8080
 ```
 
 In a second terminal, the UI (it has its own virtualenv):
@@ -123,7 +123,7 @@ In a second terminal, the UI (it has its own virtualenv):
 ```bash
 cd ui
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
-FITCOACH_API_URL=http://localhost:8080 UI_PUBLIC_URL=http://localhost:8001 \
+PROFE_API_URL=http://localhost:8080 UI_PUBLIC_URL=http://localhost:8001 \
   .venv/bin/reflex run --frontend-port 3000 --backend-port 8001
 ```
 
@@ -265,7 +265,7 @@ flowchart LR
 ```
 
 ```
-src/fitcoach/
+src/profe/
   config.py          pydantic-settings: every knob from env, nothing hard-coded
   llm.py             init_chat_model factory ("provider:model"), rate limiter
   domain.py          UserProfile, MacroResult, Source, Contribution
@@ -277,9 +277,9 @@ src/fitcoach/
   rag/               corpus loader, embeddings (fastembed), hybrid retriever, ingest
   api/               FastAPI app, schemas, Redis rate limiter
   planning/          plan generators (RAG + LLM draft) and deterministic plan checks
-  recipes.py         FitCoach cookbook: macros from ingredients, portion scaling, safety
+  recipes.py         Profe cookbook: macros from ingredients, portion scaling, safety
 data/knowledge/      21 Markdown docs with YAML front matter
-data/recipes/        9 FitCoach recipes (front matter: meal types, servings, ingredients in g)
+data/recipes/        9 Profe recipes (front matter: meal types, servings, ingredients in g)
 data/ingredients.yaml  nutrition facts per 100 g used to compute every recipe's macros
 ui/                  Reflex web client (own container and dependencies)
 tests/               offline: scripted LLM + in-memory Qdrant + InMemorySaver

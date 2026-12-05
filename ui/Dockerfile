@@ -1,4 +1,4 @@
-# Reflex UI: thin client of the FitCoach API, served in single-port mode on :3000.
+# Reflex UI: thin client of the Profe API, served in single-port mode on :3000.
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 REFLEX_TELEMETRY_ENABLED=false

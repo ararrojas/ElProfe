@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fitcoach.agents.citations import format_citations
+from profe.agents.citations import format_citations
 
 SOURCES = [
     {"file": "technique/pull_up.md", "section": "Pull-Up and Chin-Up > Progressions for beginners"},

@@ -12,12 +12,12 @@ import pytest
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from fitcoach.agents.specialist import run_specialist
-from fitcoach.config import Settings
-from fitcoach.graph.builder import build_graph
-from fitcoach.rag.retriever import HybridRetriever
-from fitcoach.service import ChatService
-from fitcoach.tools.nutrition import nutrition_tools
+from profe.agents.specialist import run_specialist
+from profe.config import Settings
+from profe.graph.builder import build_graph
+from profe.rag.retriever import HybridRetriever
+from profe.service import ChatService
+from profe.tools.nutrition import nutrition_tools
 from tests.fakes import ScriptedChatModel, tool_call
 
 PROFILE_78KG: dict[str, Any] = {

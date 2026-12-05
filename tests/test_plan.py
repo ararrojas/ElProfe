@@ -7,12 +7,12 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from fitcoach.config import Settings
-from fitcoach.domain import FoodItem, IntakeForm, PlannedExercise, TrainingDay, UserProfile
-from fitcoach.planning.checks import food_rules, item_violation, meal_issues, training_issues
-from fitcoach.rag.retriever import HybridRetriever
-from fitcoach.service import ChatService
-from fitcoach.tools.nutrition import MacroInput, compute_macros
+from profe.config import Settings
+from profe.domain import FoodItem, IntakeForm, PlannedExercise, TrainingDay, UserProfile
+from profe.planning.checks import food_rules, item_violation, meal_issues, training_issues
+from profe.rag.retriever import HybridRetriever
+from profe.service import ChatService
+from profe.tools.nutrition import MacroInput, compute_macros
 from tests.fakes import ScriptedChatModel
 from tests.test_graph import EMPTY, route, service
 

@@ -2,7 +2,7 @@
 #   UI       http://localhost:3000
 #   API      http://localhost:8080/docs
 #   Phoenix  http://localhost:6006
-name: fitcoach
+name: profe
 
 x-app-env: &app-env
   REDIS_URL: redis://redis:6379/0
@@ -44,9 +44,9 @@ services:
       retries: 20
 
   ingest:                               # one-shot: index data/knowledge + data/recipes into Qdrant
-    image: fitcoach-app:latest
+    image: profe-app:latest
     build: .
-    command: ["python", "-m", "fitcoach.rag.ingest"]
+    command: ["python", "-m", "profe.rag.ingest"]
     env_file: [{path: .env, required: false}]
     environment: *app-env
     depends_on:
@@ -54,7 +54,7 @@ services:
     restart: "no"
 
   api:
-    image: fitcoach-app:latest            # same image as ingest, built once
+    image: profe-app:latest            # same image as ingest, built once
     env_file: [{path: .env, required: false}]
     environment: *app-env
     ports: ["${API_PORT:-8080}:8080"]
@@ -67,7 +67,7 @@ services:
     build: ./ui
     restart: unless-stopped             # comes back after the api container is recreated
     environment:
-      FITCOACH_API_URL: http://api:8080
+      PROFE_API_URL: http://api:8080
       PHOENIX_UI_URL: http://localhost:${PHOENIX_PORT:-6006}
     ports: ["${UI_PORT:-3000}:3000", "${UI_BACKEND_PORT:-8000}:8000"]
     depends_on:

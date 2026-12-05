@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fitcoach.domain import IntakeForm, NutritionPlan, UserProfile
-from fitcoach.planning.checks import food_rules
-from fitcoach.planning.generators import plan_nutrition, recipe_options
-from fitcoach.rag.retriever import HybridRetriever, SearchFilters
-from fitcoach.recipes import RecipeBook, get_recipe_book
+from profe.domain import IntakeForm, NutritionPlan, UserProfile
+from profe.planning.checks import food_rules
+from profe.planning.generators import plan_nutrition, recipe_options
+from profe.rag.retriever import HybridRetriever, SearchFilters
+from profe.recipes import RecipeBook, get_recipe_book
 from tests.fakes import ScriptedChatModel
 from tests.test_plan import INTAKE, items
 

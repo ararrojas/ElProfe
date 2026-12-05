@@ -1,4 +1,4 @@
-# FitCoach: implementation plan
+# Profe: implementation plan
 
 The final project for the AI Engineering course (Module 8): a production-grade "Intelligence System" that combines RAG, a supervisor with agents, a professional API and full tracing. It is built by assembling and refactoring the Module 5–7 pre-entregas.
 
@@ -6,7 +6,7 @@ The final project for the AI Engineering course (Module 8): a production-grade "
 
 | Weight | Criterion | Where |
 |---|---|---|
-| 30% | Architecture & coherence | `src/fitcoach/` layers: `agents/`, `graph/`, `rag/`, `tools/`, `api/`, `observability.py`, `config.py`; README diagram |
+| 30% | Architecture & coherence | `src/profe/` layers: `agents/`, `graph/`, `rag/`, `tools/`, `api/`, `observability.py`, `config.py`; README diagram |
 | 25% | Robustness: async + Pydantic | Every node, tool and client is `async`. CPU-bound embeddings run in `asyncio.to_thread`. Pydantic sits at the API, the tools, the structured outputs and the state boundaries |
 | 20% | Persistence & observability | `AsyncRedisSaver` (`graph/checkpointer.py`); Phoenix + OpenInference (`observability.py`); 5+ system runs (`scripts/system_tests.py`) |
 | 15% | Docs & deployment | `README.md` with the Mermaid graph; `docker compose up` / `./run.sh` |
@@ -41,7 +41,7 @@ The final project for the AI Engineering course (Module 8): a production-grade "
 - [x] **6. Reflex UI**: chat with streaming, profile/macros sidebar, route badges, sources, Phoenix link
 - [x] **6b. Intake survey → personalised plan → edit by chat**: `IntakeForm` (sex, body stats, body fat, activity, experience, days, gym/home/bodyweight, goal incl. recomp, diet, meals, favourite/disliked foods, allergies, medications, injuries); parallel `plan_nutrition` + `plan_training` nodes; deterministic allergy/diet/equipment checks with one feedback retry and a final repair; versioned `FitnessPlan`; `plan_editor` agent; Katch-McArdle when body fat is known; redesigned Reflex UI (survey wizard, plan dashboard, chat side panel)
 - [x] **6c. Robustness found in the live run**: LangGraph `RetryPolicy` on every LLM node for 429/503 (Gemini streams fail without SDK retries); 503 `llm_unavailable` instead of 500; failed turns are rolled back (no unanswered message left in history)
-- [x] **6d. FitCoach cookbook**: 9 own recipes in `data/recipes/`, macros computed from `data/ingredients.yaml`, indexed in Qdrant (`category: recipes`); the meal planner can use a recipe for a meal, scaled by code to the meal's kcal target after the safety rules; recipe card with steps in the UI
+- [x] **6d. Profe cookbook**: 9 own recipes in `data/recipes/`, macros computed from `data/ingredients.yaml`, indexed in Qdrant (`category: recipes`); the meal planner can use a recipe for a meal, scaled by code to the meal's kcal target after the safety rules; recipe card with steps in the UI
 - [x] **7. Live run with a real LLM key**: Gemini free tier (`LLM_RPM=8`); 8/8 system tests pass. Fixed: numbered citations instead of raw `[file#section]` tags; agent turn as the Phoenix root span (input/output visible, no health-probe noise); Phoenix healthcheck so no spans are lost at startup
 - [x] **8. Evidence**: Phoenix and UI screenshots in `docs/screenshots/`, test output in `docs/system_tests_output.txt`, README "Evidence" section
 - [ ] **9. Final checks**: clean clone + `./run.sh` on a fresh machine, no secrets in git history, README polish

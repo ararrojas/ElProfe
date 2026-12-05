@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 from qdrant_client import AsyncQdrantClient
 
-from fitcoach.config import Settings
-from fitcoach.rag.corpus import load_corpus
-from fitcoach.rag.embeddings import HashEmbedder
-from fitcoach.rag.retriever import HybridRetriever
+from profe.config import Settings
+from profe.rag.corpus import load_corpus
+from profe.rag.embeddings import HashEmbedder
+from profe.rag.retriever import HybridRetriever
 
 ROOT = Path(__file__).resolve().parents[1]
 KNOWLEDGE = ROOT / "data" / "knowledge"
