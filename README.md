@@ -42,6 +42,7 @@ retried automatically.
 ### 3. Start everything (one command)
 
 ```bash
+chmod 777 run.sh   # make the script executable (needed once after cloning)
 ./run.sh
 ```
 
