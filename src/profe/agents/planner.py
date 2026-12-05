@@ -12,6 +12,7 @@ the numbers (new weight, new goal) always regenerates the nutrition side.
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -117,6 +118,49 @@ def make_plan_finalize_node() -> Any:
 
 
 # ---------------------------------------------------------------------------- chat path
+DAYS = r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekend)s?\b"
+
+
+# A treat meal is a bigger meal: typical calories, used when the user names the treat but
+# no number ("pizza on friday night"). The other meals shrink to keep the day's total.
+TREATS = {
+    "pizza": 800, "burger": 750, "hamburger": 750, "burrito": 750, "lasagna": 750,
+    "pasta": 700, "sushi": 700, "tacos": 700, "kebab": 750, "fries": 600, "ramen": 700,
+    "cheat meal": 900, "ice cream": 400, "cake": 400, "dessert": 400,
+}  # fmt: skip
+MEAL_WORDS = {
+    "breakfast": "breakfast", "morning": "breakfast", "lunch": "lunch", "noon": "lunch",
+    "snack": "snack", "afternoon": "snack", "dinner": "dinner", "night": "dinner",
+    "tonight": "dinner", "evening": "dinner", "supper": "dinner",
+}  # fmt: skip
+
+
+def treat_meal_kcal(text: str, plan: FitnessPlan, scoped: list[str]) -> dict[str, int]:
+    """{meal: kcal} when the user asks for a treat that the current meal is too small for."""
+    lowered = text.lower()
+    treat = next((t for t in TREATS if re.search(rf"\b{t}s?\b", lowered)), None)
+    if treat is None:
+        return {}
+    names = [m.name for m in plan.nutrition.meals]
+    wanted = (
+        scoped[:1]
+        or [word for key, word in MEAL_WORDS.items() if re.search(rf"\b{key}\b", lowered)][:1]
+    )
+    for meal in plan.nutrition.meals:
+        if wanted and wanted[0].lower() in meal.name.lower() and meal.kcal < TREATS[treat] - 50:
+            return {meal.name: TREATS[treat]}
+    if not wanted and names:  # "I want pizza" with no meal named: the last meal of the day
+        last = plan.nutrition.meals[-1]
+        if last.kcal < TREATS[treat] - 50:
+            return {last.name: TREATS[treat]}
+    return {}
+
+
+class MealKcal(BaseModel):
+    meal: str = Field(description="Meal name, copied exactly from the plan.")
+    kcal: int = Field(ge=100, le=3000)
+
+
 class PlanEditScope(BaseModel):
     nutrition: bool = Field(description="The meal plan must change.")
     training: bool = Field(description="The training plan must change.")
@@ -127,6 +171,15 @@ class PlanEditScope(BaseModel):
             "Snack']). Empty if the change affects every meal or no meal."
         ),
     )
+    meal_kcal: list[MealKcal] = Field(
+        default_factory=list,
+        description=(
+            "Only when the user wants a meal bigger or smaller than the others (pizza night, "
+            "a big lunch, a light breakfast): that meal's calories, using the number they "
+            "gave or a sensible one (a pizza dinner ~800 kcal). The other meals are resized "
+            "automatically so the daily total stays the same. Empty otherwise."
+        ),
+    )
     summary: str = Field(description="One short sentence describing the requested change.")
 
 
@@ -135,7 +188,8 @@ addressing the assistant, not a food or exercise). Decide which part of the plan
 requested change affects (nutrition = meals and foods; training = days, exercises, sets).
 Mark both only if the request really touches both. List the meals the request is about, \
 using their exact names; follow-ups like "I prefer yogurt" refer to the meal discussed in \
-the recent conversation."""
+the recent conversation. A treat meal ("pizza on friday night", "burger for lunch", a \
+cheat meal) is a bigger meal: set meal_kcal for it even if the user gives no number."""
 
 
 def _foods(meal: Any) -> list[str]:
@@ -181,6 +235,8 @@ def plan_changes(old: FitnessPlan, new: FitnessPlan) -> list[str]:
             )
         elif delta := _delta(n.name, _foods(o), _foods(n)):
             changes.append(delta)
+        if abs(o.kcal - n.kcal) >= 50:  # a resized meal (e.g. pizza night)
+            changes.append(f"{n.name}: {o.kcal} → {n.kcal} kcal")
     if len(old.training.days) != len(new.training.days):
         changes.append(f"Training days: {len(old.training.days)} → {len(new.training.days)}")
     if old.training.split != new.training.split:
@@ -230,7 +286,12 @@ def make_plan_editor_node(
         schedule_moved = bool(
             profile.days_per_week and profile.days_per_week != len(plan.training.days)
         )
-        redo_nutrition = scope.nutrition or bool(numbers_moved)
+        fixed = (
+            {m.meal: m.kcal for m in scope.meal_kcal}
+            or treat_meal_kcal(last_user_text(state), plan, scope.meals)
+            or None
+        )
+        redo_nutrition = scope.nutrition or bool(numbers_moved) or bool(fixed)
         redo_training = scope.training or schedule_moved
         if not (redo_nutrition or redo_training):
             redo_nutrition, redo_training = True, True  # unclear request: let both try
@@ -238,10 +299,18 @@ def make_plan_editor_node(
         attempts = settings.plan_max_attempts
         report: list[str] = []
         # Targeted edit only when the numbers did not move (otherwise every meal is resized).
-        targets = scope.meals if not numbers_moved else None
+        targets = scope.meals if not (numbers_moved or fixed) else None
         nutrition, training = await asyncio.gather(  # both sides in parallel when needed
             plan_nutrition(
-                llm, retriever, profile, attempts, instruction, plan.nutrition, targets, report
+                llm,
+                retriever,
+                profile,
+                attempts,
+                instruction,
+                plan.nutrition,
+                targets,
+                report,
+                meal_kcal=fixed,
             )
             if redo_nutrition
             else _same(plan.nutrition),
@@ -253,6 +322,11 @@ def make_plan_editor_node(
         changes = plan_changes(plan, candidate)
         changed = [n for n, f in (("nutrition", redo_nutrition), ("training", redo_training)) if f]
         blocked = "\n".join(f"- {r}" for r in report) or "- nothing"
+        if changes and re.search(DAYS, instruction + " " + last_user_text(state), re.IGNORECASE):
+            blocked += (
+                "\n- The plan is one daily template (no per-weekday plans): say the change "
+                "applies to the daily plan and they can ask to switch back after that day"
+            )
         # Deterministic warning: the user's own message names a food that breaks a rule
         # (e.g. "yogurt" with a lactose allergy) → the reply must say a safe version was used.
         conflicts = [
@@ -266,7 +340,9 @@ def make_plan_editor_node(
 
         if not changes:  # be honest: no new version for a plan that did not change
             content = (
-                f"Requested: {scope.summary}\nNO change was applied to the plan.\n"
+                f"Requested: {scope.summary}\nNO change was applied to the plan: it already "
+                "matches the request, or the request was blocked (see the notes). Say which, "
+                "plainly.\n"
                 f"Notes from the safety checks and the cookbook:\n{blocked}"
             )
             update: dict[str, Any] = {}

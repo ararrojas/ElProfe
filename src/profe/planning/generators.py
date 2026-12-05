@@ -43,7 +43,7 @@ from profe.planning.checks import (
 )
 from profe.rag.retriever import HybridRetriever, RetrievedChunk, SearchFilters
 from profe.recipes import Recipe, RecipeBook, get_recipe_book
-from profe.tools.nutrition import MacroInput, MealSplitInput, compute_macros, compute_meal_split
+from profe.tools.nutrition import MacroInput, Meal, compute_macros
 
 log = logging.getLogger(__name__)
 
@@ -226,6 +226,49 @@ def _use_recipe(
     return items, use, None
 
 
+# ---------------------------------------------------------------------------- meal targets
+MIN_MEAL_KCAL = 150
+
+
+def meal_targets(
+    macros: MacroResult,
+    n_meals: int,
+    current: NutritionPlan | None = None,
+    fixed: dict[str, int] | None = None,
+) -> list[Meal]:
+    """Calories and protein per meal; they always add up to the daily targets exactly.
+
+    Meals do not have to be equal: a meal the user sizes ("pizza night, ~800 kcal") keeps
+    that number and the rest of the day is spread over the other meals, in proportion to
+    their current size. An uneven split survives later edits (the current plan's sizes
+    are the weights), and a new daily target rescales it. A survey build starts even."""
+    total, protein = macros.target_kcal, macros.protein_g
+    same_shape = current is not None and len(current.meals) == n_meals
+    names = [m.name for m in current.meals] if current and same_shape else []
+    weights = [max(m.kcal, 1) for m in current.meals] if current and same_shape else [1] * n_meals
+    kcal: list[int | None] = [None] * n_meals
+    for name, value in (fixed or {}).items():
+        for i in _target_indexes(names, [name]):
+            kcal[i] = max(int(value), MIN_MEAL_KCAL)
+    free = [i for i in range(n_meals) if kcal[i] is None]
+    pinned = [i for i in range(n_meals) if kcal[i] is not None]
+    room = total - MIN_MEAL_KCAL * len(free)  # every other meal keeps a minimum
+    pinned_sum = sum(kcal[i] or 0 for i in pinned)
+    if pinned and (pinned_sum > room or not free):
+        for i in pinned:
+            kcal[i] = round((kcal[i] or 0) * room / pinned_sum)
+    remaining = total - sum(kcal[i] or 0 for i in pinned)
+    weight = sum(weights[i] for i in free)
+    for i in free:
+        kcal[i] = round(remaining * weights[i] / weight)
+    values = [k or 0 for k in kcal]
+    values[(free or pinned)[-1]] += total - sum(values)  # rounding: totals match exactly
+    proteins = [round(protein * k / total) for k in values]
+    proteins[-1] += protein - sum(proteins)
+    pairs = zip(values, proteins, strict=True)
+    return [Meal(meal=i + 1, kcal=k, protein_g=p) for i, (k, p) in enumerate(pairs)]
+
+
 # ---------------------------------------------------------------------------- nutrition
 def macros_for(profile: UserProfile) -> MacroResult:
     return compute_macros(MacroInput.model_validate(profile.model_dump()))
@@ -241,17 +284,19 @@ async def plan_nutrition(
     target_meals: list[str] | None = None,
     report: list[str] | None = None,
     book: RecipeBook | None = None,
+    meal_kcal: dict[str, int] | None = None,
 ) -> NutritionPlan:
     """Build (or edit) the meal plan. On an edit with `target_meals`, every other meal is
     copied unchanged from `current`, so the model cannot drift on meals the user did not
     mention. Blocked foods and repairs are appended to `report`."""
     macros = macros_for(profile)
     n_meals = profile.meals_per_day or 4
-    split = compute_meal_split(
-        MealSplitInput(
-            target_kcal=macros.target_kcal, protein_g=macros.protein_g, meals_per_day=n_meals
-        )
-    ).meals
+    split = meal_targets(macros, n_meals, current, meal_kcal)
+    labels = (
+        [m.name for m in current.meals]
+        if current and len(current.meals) == n_meals
+        else [f"meal {i + 1}" for i in range(n_meals)]
+    )
     rules = food_rules(profile)
     diet = profile.diet or "omnivore"
     book = book or get_recipe_book()
@@ -274,7 +319,10 @@ async def plan_nutrition(
         "daily_targets": macros.model_dump(
             include={"target_kcal", "protein_g", "carbs_g", "fat_g"}
         ),
-        "meals": [f"meal {m.meal}: ~{m.kcal} kcal, ~{m.protein_g} g protein" for m in split],
+        "meals": [
+            f"{label}: ~{m.kcal} kcal, ~{m.protein_g} g protein"
+            for label, m in zip(labels, split, strict=True)
+        ],
         "forbidden_foods": [f"{', '.join(r.terms[:12])} ({r.reason})" for r in rules] or "none",
         "favourite_foods": profile.favorite_foods or "not given",
         "cookbook_recipes": [r.summary() for r in options] or "none fit this user",
@@ -283,7 +331,7 @@ async def plan_nutrition(
     keep: dict[int, MealDraft] = {}
     if change and current:
         targets = _target_indexes([m.name for m in current.meals], target_meals)
-        if targets and len(current.meals) == n_meals:
+        if targets and len(current.meals) == n_meals and not meal_kcal:
             keep = {
                 i: MealDraft(name=m.name, items=m.items, recipe=m.recipe.id if m.recipe else None)
                 for i, m in enumerate(current.meals)
@@ -306,6 +354,18 @@ async def plan_nutrition(
             )
             + f"\nRequested change: {change}\n{only}"
         )
+        if meal_kcal:
+            request += (
+                "\nThe calories per meal changed (see `meals`): give each meal portions that "
+                "fit its new target. Keep the foods of the meals the user did not mention; "
+                "only resize them."
+            )
+            if report is not None:
+                report.append(
+                    "Calories per meal now: "
+                    + ", ".join(f"{lbl} {m.kcal}" for lbl, m in zip(labels, split, strict=True))
+                    + f" kcal (daily total unchanged: {macros.target_kcal} kcal)"
+                )
     messages: list[BaseMessage] = [
         SystemMessage(MEAL_PROMPT),
         HumanMessage(f"{request}\n\nKnowledge passages:\n{_passages(chunks)}"),
@@ -329,9 +389,28 @@ async def plan_nutrition(
     asked = sorted(set(keep) ^ set(range(n_meals))) if keep else list(range(n_meals))
     fitting = {i: [r.id for r in options if r.fits(split[i].kcal)] for i in asked if i < len(split)}
 
+    # Resizing for a bigger meal: the meals the user did not mention keep their foods
+    # (only the portions shrink), so a pizza night does not rewrite the whole day.
+    resize_only: dict[int, set[str]] = {}
+    if meal_kcal and current and len(current.meals) == n_meals:
+        named = _target_indexes(labels, [*meal_kcal, *(target_meals or [])])
+        resize_only = {
+            i: {item.food.lower() for item in m.items}
+            for i, m in enumerate(current.meals)
+            if i not in named
+        }
+
     def check(d: MealPlanDraft) -> list[str]:
         meals = resolved(d)
         problems = [issue for _, _, issue in meals if issue]
+        drafts = merged(d)
+        for i, foods in resize_only.items():
+            if i < len(meals) and {it.food.lower() for it in meals[i][0]} != foods:
+                problems.append(
+                    f"{labels[i]}: keep exactly the same foods ({', '.join(sorted(foods))}) "
+                    "and only change the portions to fit its new calorie target"
+                    + (" (keep the same recipe)" if i < len(drafts) and drafts[i].recipe else "")
+                )
         used = sum(1 for _, recipe, _ in meals if recipe)
         if max_recipes is not None and used > max_recipes:
             problems.append(

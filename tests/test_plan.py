@@ -279,3 +279,113 @@ async def test_blocked_request_is_reported_not_claimed(
     assert "NO change was applied" in writer_prompt
     assert "greek yogurt" in writer_prompt and "vegan diet" in writer_prompt
     assert "asked for 'yogurt', which conflicts with their vegan diet" in writer_prompt
+
+
+def test_meal_targets_fixed_meal_and_rest_redistributed() -> None:
+    from profe.domain import MacroResult, NutritionPlan, PlannedMeal
+    from profe.planning.generators import meal_targets
+
+    macros = compute_macros(
+        MacroInput(
+            sex="female", age=30, height_cm=165, weight_kg=60, activity="light", goal="lose_fat"
+        )
+    )
+    even = meal_targets(macros, 4)
+    assert sum(m.kcal for m in even) == macros.target_kcal
+    assert max(m.kcal for m in even) - min(m.kcal for m in even) <= 3  # survey build: even
+
+    def plan_of(kcals: list[int]) -> NutritionPlan:
+        names = ["Breakfast", "Lunch", "Snack", "Dinner"]
+        return NutritionPlan(
+            macros=MacroResult.model_validate(macros.model_dump()),
+            meals=[
+                PlannedMeal(name=n, items=[], kcal=k, protein_g=30)
+                for n, k in zip(names, kcals, strict=True)
+            ],
+        )
+
+    current = plan_of([m.kcal for m in even])
+    pizza = meal_targets(macros, 4, current, {"Dinner": 800})
+    assert pizza[3].kcal == 800
+    assert sum(m.kcal for m in pizza) == macros.target_kcal  # the day total never moves
+    assert sum(m.protein_g for m in pizza) == macros.protein_g
+    assert pizza[0].kcal < even[0].kcal  # the other meals shrink to make room
+    # the uneven split survives the next edit (current sizes are the weights)
+    later = meal_targets(macros, 4, plan_of([m.kcal for m in pizza]))
+    assert [m.kcal for m in later] == [m.kcal for m in pizza]
+    # an impossible request is capped so every other meal keeps a minimum
+    huge = meal_targets(macros, 4, current, {"Dinner": 3000})
+    assert min(m.kcal for m in huge) >= 150 and sum(m.kcal for m in huge) == macros.target_kcal
+
+
+async def test_pizza_night_resizes_the_other_meals(
+    retriever: HybridRetriever, settings: Settings
+) -> None:
+    drifted_day = meal_draft(
+        items("chia pudding", "mango"),
+        items("lentils", "rice", "spinach"),
+        items("vegan pizza", "side salad"),
+    )
+    pizza_day = meal_draft(
+        items("oats", "soy milk", "banana"),
+        items("lentils", "rice", "spinach"),
+        items("vegan pizza", "side salad"),
+    )
+    llm = ScriptedChatModel(
+        by_schema={
+            # attempt 1 also rewrites breakfast → sent back; attempt 2 only resizes it
+            "MealPlanDraft": [GOOD_MEALS, drifted_day, pizza_day],
+            "TrainingDraft": [GOOD_TRAINING],
+            "PlanEditScope": [
+                {
+                    "nutrition": True,
+                    "training": False,
+                    "meals": ["Dinner"],
+                    "meal_kcal": [{"meal": "Dinner", "kcal": 800}],
+                    "summary": "Pizza night",
+                }
+            ],
+            "ProfileUpdate": [{}],
+            "SupervisorDecision": [route("plan_editor", "Pizza dinner"), route("synthesizer")],
+        },
+        chat=["Pizza night is on."],
+    )
+    svc = await _planned(llm, settings, retriever)
+    res = await svc.chat("t", "i want to eat pizza on friday night, adapt my calories of the day")
+    assert res.plan is not None
+    meals = res.plan.nutrition.meals
+    assert meals[2].kcal == 800 and "vegan pizza" in [i.food for i in meals[2].items]
+    assert sum(m.kcal for m in meals) == res.plan.nutrition.macros.target_kcal
+    assert meals[0].kcal < 800 and meals[1].kcal < 800
+    assert "Dinner: " in res.plan.changelog[-1] and "→ 800 kcal" in res.plan.changelog[-1]
+    assert [i.food for i in meals[0].items] == ["oats", "soy milk", "banana"]  # kept, resized
+    assert llm.exhausted
+
+
+def test_treat_meal_gets_a_bigger_default() -> None:
+    from profe.agents.planner import treat_meal_kcal
+    from profe.domain import FitnessPlan, MacroResult, NutritionPlan, PlannedMeal, TrainingPlan
+
+    macros = compute_macros(
+        MacroInput(
+            sex="female", age=30, height_cm=165, weight_kg=60, activity="light", goal="recomp"
+        )
+    )
+    meals = [
+        PlannedMeal(name=n, items=[], kcal=408, protein_g=30)
+        for n in ("Breakfast", "Lunch", "Afternoon Snack", "Dinner")
+    ]
+    plan = FitnessPlan(
+        version=1,
+        nutrition=NutritionPlan(
+            macros=MacroResult.model_validate(macros.model_dump()), meals=meals
+        ),
+        training=TrainingPlan(split="Full body", days=[], warmup="", progression=""),
+    )
+    assert treat_meal_kcal("profe i want to eat pizza on friday night", plan, []) == {"Dinner": 800}
+    assert treat_meal_kcal("burger for lunch please", plan, []) == {"Lunch": 750}
+    assert treat_meal_kcal("i want pizza", plan, []) == {"Dinner": 800}  # last meal
+    assert treat_meal_kcal("swap the rice for quinoa", plan, ["Lunch"]) == {}  # not a treat
+    big = plan.model_copy(deep=True)
+    big.nutrition.meals[3].kcal = 800
+    assert treat_meal_kcal("pizza on friday night", big, []) == {}  # already big enough

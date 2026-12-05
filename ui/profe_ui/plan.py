@@ -212,7 +212,8 @@ def nutrition_tab() -> rx.Component:
         ),
         rx.text(
             "Calories: ", AppState.formula, " formula (BMR ", AppState.macros["bmr"],
-            " kcal). Meal targets are split evenly; recipe portions are scaled to each "
+            " kcal). Meals share the day evenly unless you ask for a bigger one; recipe "
+            "portions are scaled to each "
             "meal's calories and their macros computed from the ingredients.",
             size="1",
             color_scheme="gray",
