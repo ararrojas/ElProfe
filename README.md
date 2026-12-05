@@ -142,7 +142,7 @@ The first local run downloads the embedding models (about 150 MB) into your cach
 
 ## How it works: the big picture
 
-FitCoach works like a **small team inside a gym**. Each member is one piece of the system:
+Profe works like a **small team inside a gym**. Each member is one piece of the system:
 
 | Team member | In the code | What they do |
 |---|---|---|
