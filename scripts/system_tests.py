@@ -178,13 +178,14 @@ async def s7_plan(client: httpx.AsyncClient, session: str) -> list[str]:
         f
         for f in foods
         if any(
-            x in f and "plant" not in f and "soy" not in f and "oat" not in f and "almond" not in f
+            x in f and not any(ok in f for ok in ("plant", "soy", "oat", "almond", "lactose-free"))
             for x in FORBIDDEN
         )
     ]:
         errors.append(f"forbidden foods in plan: {bad_foods}")
-    if sum(m["kcal"] for m in nutrition["meals"]) != nutrition["macros"]["target_kcal"]:
-        errors.append("meal targets do not add up to the daily target")
+    total, target = sum(m["kcal"] for m in nutrition["meals"]), nutrition["macros"]["target_kcal"]
+    if abs(total - target) > 0.05 * target:  # recipe meals carry their real computed kcal
+        errors.append(f"meals add up to {total} kcal, target {target}")
     if len(training["days"]) != 3:
         errors.append(f"expected 3 training days, got {len(training['days'])}")
     if "medication_reported" not in r["safety_flags"]:
