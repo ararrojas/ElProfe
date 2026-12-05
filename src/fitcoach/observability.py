@@ -72,6 +72,8 @@ def session_context(session_id: str, **metadata: Any) -> Iterator[None]:
 
 
 def _short(value: Any, limit: int = 4000) -> str:
+    if isinstance(value, str):
+        return value[:limit]
     try:
         text = json.dumps(value, ensure_ascii=False, default=str)
     except TypeError:

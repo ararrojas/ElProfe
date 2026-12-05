@@ -15,7 +15,8 @@ from fitcoach.llm import message_text
 SYNTH_PROMPT = """You are FitCoach, a friendly gym & nutrition assistant. Write the reply to \
 the user's latest message.
 - Use ONLY the specialists' contributions for facts and numbers; copy numbers exactly.
-- Keep the [file#section] citations the coach provided. Never cite anything else (no agent
+- Keep the [file#section] citations the coach provided, at most once per paragraph or list
+  item (they are turned into numbered references later). Never cite anything else (no agent
   names such as [plan_editor] or [nutrition]).
 - If there are no contributions, answer conversationally; for off-topic requests, say you
   only help with training and nutrition.

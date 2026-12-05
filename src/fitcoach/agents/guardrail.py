@@ -2,8 +2,9 @@
 
 - Input check (run by the profile node): pain/injury mentions and extreme restriction
   requests (an explicit kcal number below the floor, starvation, purging).
-- Output node: composes the final answer, appends referral notes for every flag, and
-  stores the answer as the turn's AIMessage.
+- Output node: composes the final answer (raw `[file#section]` citations become numbered
+  references, see `citations.py`), appends referral notes for every flag, and stores the
+  answer as the turn's AIMessage.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage
 
+from fitcoach.agents.citations import format_citations
 from fitcoach.config import Settings
 from fitcoach.domain import IntakeForm
 from fitcoach.graph.state import FitCoachState
@@ -85,7 +87,8 @@ def make_guardrail_node() -> Any:
         if new_numbers and macros.get("floor_applied"):
             flags.append("calorie_floor_applied")
 
-        answer = (state.get("draft_answer") or "").strip()
+        sources = [s for c in state.get("contributions", []) for s in c.get("sources", [])]
+        answer = format_citations((state.get("draft_answer") or "").strip(), sources)
         notes = [NOTES[f] for f in dict.fromkeys(flags) if f in NOTES]
         if notes:
             answer = "\n\n".join([answer, *notes, DISCLAIMER]) if answer else "\n\n".join(notes)

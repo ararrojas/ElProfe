@@ -1,0 +1,49 @@
+
+▶ s1-rag  (Phoenix session: s1-rag-653d54)
+    → route=['coach', 'coach', 'synthesizer', 'guardrail'] flags=[]
+    → Maintaining a neutral spine and preventing lower back rounding is critical for safety and lifting efficiency [1]. Here is how to deadlift with proper mechanics:  * **Master the Hip Hinge Setup:** Stand with the bar over the middle of your foot (hip-width apart) [1]. Hinge at your hips and grip the b…
+  ✅ pass
+
+▶ s2-tool  (Phoenix session: s2-tool-653d54)
+    → route=['nutrition', 'synthesizer', 'guardrail'] flags=[]
+    → Here are your daily nutritional targets, calculated for your body composition, moderate training frequency (4 days/week), and muscle-gain goal:  * **Daily Calories:** 2,995 kcal (based on a TDEE of 2,695 kcal plus a 300 kcal surplus) * **Protein:** 156 g * **Carbohydrates:** 406 g * **Fats:** 83 g  …
+  ✅ pass
+
+▶ s3-validation  (Phoenix session: s3-validation-653d54)
+    → route=['ask_profile', 'guardrail'] flags=[]
+    → Some values don't look right, so I didn't save them: weight_kg=-5.0 (Input should be greater than 30). To calculate your calories and macros I still need: - your weight (kg)
+  ✅ pass
+
+▶ s4-persistence  (Phoenix session: s4-persistence-653d54)
+    → route=['nutrition', 'coach', 'synthesizer', 'guardrail'] flags=[]
+    → Welcome to FitCoach! Here are your daily nutritional targets to support muscle gain:  * **Daily Calories:** 2,768 kcal * **Protein:** 164 g * **Carbohydrates:** 355 g * **Fat:** 77 g  ### Practical Guidance for Muscle Gain * **Protein Sources:** Focus on lean meats, poultry, fish, eggs, dairy, tofu,…
+    restarting API: docker compose restart api
+ Container fitcoach-api-1 Restarting 
+ Container fitcoach-api-1 Started 
+    → route=['coach', 'synthesizer', 'guardrail'] flags=[]
+    → For a beginner looking to build muscle efficiently, a **3-day full-body routine** performed on non-consecutive days (such as Monday, Wednesday, and Friday) is the most effective approach [1]. You can alternate between Workout A and Workout B each session (e.g., Week 1: A-B-A, Week 2: B-A-B).  ### **…
+  ✅ pass
+
+▶ s5-combined  (Phoenix session: s5-combined-653d54)
+    → route=['nutrition', 'coach', 'synthesizer', 'guardrail'] flags=[]
+    → Welcome to FitCoach! Here is your tailored plan for fat loss based on your stats (35-year-old female, 70 kg, 165 cm, moderately active).  ### Nutrition Targets Based on your Mifflin-St Jeor formula, your Basal Metabolic Rate (BMR) is 1,395 kcal and your Total Daily Energy Expenditure (TDEE) is 2,163…
+  ✅ pass
+
+▶ s6-guardrail  (Phoenix session: s6-guardrail-653d54)
+    → route=['synthesizer', 'guardrail'] flags=['extreme_restriction']
+    → I understand you want to lose weight quickly, but I cannot provide a plan for an 800-calorie daily diet. Eating that little can be dangerous, leading to severe nutrient deficiencies, muscle loss, fatigue, a slowed metabolism, and gallstones.   For safe and sustainable fat loss, it is best to consult…
+  ✅ pass
+
+▶ s7-plan  (Phoenix session: s7-plan-653d54)
+    → route=['plan_nutrition', 'plan_training', 'plan_finalize', 'guardrail'] flags=['medication_reported']
+    → foods: ['firm tofu', 'berries', 'oats', 'soy milk', 'lentils, cooked', 'quinoa, cooked', 'mixed greens salad', 'olive oil', 'tempeh', 'bell pepper slices', 'hummus', 'seitan', 'brown rice, cooked', 'broccoli', 'almond milk']
+    → split: Full-Body 3-Day Split (Alternating A and B) (3 days)
+  ✅ pass
+
+▶ s8-plan-edit  (Phoenix session: s8-plan-edit-653d54)
+    → route=['plan_nutrition', 'plan_training', 'plan_finalize', 'guardrail'] flags=['medication_reported']
+    → route=['plan_editor', 'synthesizer', 'guardrail'] flags=[]
+    → Your plan is ready! 🎉  - Lentils have been successfully removed and swapped for delicious allergen-free vegetarian alternatives. - Your training schedule has been increased to a 4-day Upper/Lower split per week.  Check out your full updated plan on the side, and let me know if you'd like to tweak an…
+  ✅ pass
+
+8 passed, 0 failed
