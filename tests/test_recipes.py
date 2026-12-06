@@ -171,3 +171,43 @@ async def test_no_recipe_is_reported_honestly(retriever: HybridRetriever) -> Non
     report: list[str] = []
     await plan_nutrition(llm, retriever, p, 2, "a recipe for dinner", current, ["Dinner"], report)
     assert any("No cookbook recipe was used" in line for line in report)
+
+
+async def test_disliked_meal_is_really_replaced_and_kept_recipes_not_reported(
+    retriever: HybridRetriever,
+) -> None:
+    """The live bug: "I don't like the breakfast" gave the same foods renamed (oatmeal →
+    oats) and the reply claimed the untouched snack recipe as a change."""
+    p = profile(meals_per_day=3)
+    pancakes = {"items": items("pancakes"), "recipe": "chocolate-brownie-protein-pancakes"}
+    current = await run(
+        ScriptedChatModel(by_schema={"MealPlanDraft": [meals_with(pancakes)]}), p, retriever
+    )
+    renamed = {
+        "meals": [
+            {"name": "Breakfast", "items": items("oatmeal", "bananas")},
+            *meals_with(pancakes)["meals"][1:],
+        ],
+        "tips": [],
+    }
+    eggs = {
+        "meals": [
+            {"name": "Breakfast", "items": items("scrambled eggs", "wholegrain toast", "berries")},
+            *meals_with(pancakes)["meals"][1:],
+        ],
+        "tips": [],
+    }
+    llm = ScriptedChatModel(by_schema={"MealPlanDraft": [renamed, eggs]})
+    report: list[str] = []
+    plan = await plan_nutrition(
+        llm, retriever, p, 2, "Change the breakfast", current, ["Breakfast"], report,
+        user_text="i don't like the breakfast",
+    )  # fmt: skip
+    assert [i.food for i in plan.meals[0].items] == [
+        "scrambled eggs",
+        "wholegrain toast",
+        "berries",
+    ]
+    assert plan.meals[2].recipe is not None  # the dinner recipe is kept...
+    assert not any("Profe recipe" in line for line in report)  # ...and not claimed as new
+    assert llm.exhausted  # the renamed breakfast was sent back

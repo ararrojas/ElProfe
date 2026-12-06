@@ -80,6 +80,14 @@ and vary.
 - Prefer the user's favourite foods when they fit the targets; otherwise use simple,
   affordable foods. Portions in grams or household measures.
 - Name meals by time of day (Breakfast, Lunch, Snack, Dinner...), not "Meal 1".
+- Every meal is a real dish people eat (porridge, a shake, an omelette, a rice bowl),
+  not a list of macro sources. Dry foods need their liquid and form: oats are cooked in
+  milk or water (or overnight oats), protein powder is mixed into a shake, the porridge
+  or yogurt. Cooking oil only goes in savoury cooked meals (pan, salad dressing); never
+  add oil to oats, shakes, yogurt or fruit to reach a fat target: use nuts, nut butter,
+  seeds or eggs there instead.
+- When the user says they don't like a meal, write a clearly different one (different
+  main foods), not the same foods renamed ("oats" for "oatmeal").
 - Use the knowledge passages for food choices; keep tips short and practical.
 - Cookbook: you may use a listed recipe for a meal whose kcal target it fits (set
   `recipe` to its id and list its main ingredients in items; the portions are scaled
@@ -163,6 +171,31 @@ async def _draft[T: BaseModel](
         ]
     assert draft is not None
     return draft, issues, seen
+
+
+DISLIKE = re.compile(
+    r"\b(?:don'?t|do not|didn'?t) (?:like|want|enjoy)|\b(?:hate|dislike)|"
+    r"\bsomething (?:else|different)|\bnot (?:a fan|for me)|\bdisgusting|\bgross\b",
+    re.IGNORECASE,
+)
+_SAME_FOOD = {"oatmeal": "oat", "porridge": "oat", "whey": "protein powder"}
+_PREP = r"\b(?:dry|raw|cooked|rolled|instant|plain|fresh|chopped|sliced)\b"
+
+
+def _core(food: str) -> str:
+    """A food without preparation words, so "rolled oats" and "oatmeal" compare equal."""
+    name = " ".join(re.sub(_PREP, " ", food.lower()).split())
+    for word, same in _SAME_FOOD.items():
+        if word in name:
+            return same
+    return name[:-1] if name.endswith("s") and not name.endswith("ss") else name
+
+
+def same_meal(old: list[FoodItem], new: list[FoodItem]) -> bool:
+    """True when at least half of the new meal's foods were already in the old one."""
+    before = {_core(i.food) for i in old}
+    after = [_core(i.food) for i in new]
+    return bool(after) and sum(f in before for f in after) * 2 >= len(after)
 
 
 def _blocked(seen: list[str], marker: str) -> list[str]:
@@ -285,6 +318,7 @@ async def plan_nutrition(
     report: list[str] | None = None,
     book: RecipeBook | None = None,
     meal_kcal: dict[str, int] | None = None,
+    user_text: str = "",
 ) -> NutritionPlan:
     """Build (or edit) the meal plan. On an edit with `target_meals`, every other meal is
     copied unchanged from `current`, so the model cannot drift on meals the user did not
@@ -400,6 +434,13 @@ async def plan_nutrition(
             if i not in named
         }
 
+    # "I don't like the breakfast": the named meals must really change, not be renamed.
+    disliked = (
+        [i for i in range(n_meals) if i not in keep]
+        if keep and change and DISLIKE.search(f"{change} {user_text}")
+        else []
+    )
+
     def check(d: MealPlanDraft) -> list[str]:
         meals = resolved(d)
         problems = [issue for _, _, issue in meals if issue]
@@ -410,6 +451,12 @@ async def plan_nutrition(
                     f"{labels[i]}: keep exactly the same foods ({', '.join(sorted(foods))}) "
                     "and only change the portions to fit its new calorie target"
                     + (" (keep the same recipe)" if i < len(drafts) and drafts[i].recipe else "")
+                )
+        for i in disliked:
+            if i < len(meals) and current and same_meal(current.meals[i].items, meals[i][0]):
+                problems.append(
+                    f"{labels[i]}: the user does not like this meal; write a clearly different "
+                    "one (different main foods), not the same foods renamed or reordered"
                 )
         used = sum(1 for _, recipe, _ in meals if recipe)
         if max_recipes is not None and used > max_recipes:
@@ -456,9 +503,16 @@ async def plan_nutrition(
             )
         )
     if report is not None:
-        for planned in meals:
+        # Name a recipe only for a meal that now uses a different one (or an adapted one on
+        # a survey build): an untouched snack must not read as "changed" in the reply.
+        before = (
+            [m.recipe.id if m.recipe else None for m in current.meals]
+            if change and current and len(current.meals) == len(meals)
+            else [None] * len(meals)
+        )
+        for planned, old_id in zip(meals, before, strict=True):
             used = planned.recipe
-            if used and (change or used.swaps):
+            if used and used.id != old_id and (change or used.swaps):
                 line = f"{planned.name}: Profe recipe {used.title}"
                 if used.swaps:
                     line += " — adapted for the user: " + ", ".join(used.swaps)

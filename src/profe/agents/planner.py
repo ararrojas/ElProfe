@@ -135,6 +135,18 @@ MEAL_WORDS = {
 }  # fmt: skip
 
 
+def named_meals(text: str, plan: FitnessPlan) -> list[str]:
+    """Plan meals the user's own words name ("I don't like the breakfast" → Breakfast).
+
+    A fallback for when the scoper lists no meal, so a one-meal request cannot rewrite the
+    whole day. Nothing for "everything except breakfast" or "all my meals"."""
+    lowered = text.lower()
+    if re.search(r"\b(?:except|but not|all|every|whole|entire)\b", lowered):
+        return []
+    words = {word for key, word in MEAL_WORDS.items() if re.search(rf"\b{key}s?\b", lowered)}
+    return [m.name for m in plan.nutrition.meals if any(w in m.name.lower() for w in words)]
+
+
 def treat_meal_kcal(text: str, plan: FitnessPlan, scoped: list[str]) -> dict[str, int]:
     """{meal: kcal} when the user asks for a treat that the current meal is too small for."""
     lowered = text.lower()
@@ -278,6 +290,9 @@ def make_plan_editor_node(
             ]
         )
         scope = raw if isinstance(raw, PlanEditScope) else PlanEditScope.model_validate(raw)
+        user_text = last_user_text(state)
+        if scope.nutrition and not scope.meals:
+            scope.meals = named_meals(user_text, plan)
 
         # Deterministic triggers: new numbers or a new schedule always regenerate that side.
         numbers_moved = macros_for(profile) != plan.nutrition.macros or (
@@ -286,7 +301,6 @@ def make_plan_editor_node(
         schedule_moved = bool(
             profile.days_per_week and profile.days_per_week != len(plan.training.days)
         )
-        user_text = last_user_text(state)
         current_kcal = {m.name.lower(): m.kcal for m in plan.nutrition.meals}
         # Without a number from the user, a treat only ever makes a meal bigger: a default
         # like "pizza ≈ 800 kcal" must not shrink an 884 kcal dinner on a high-calorie plan.
@@ -320,6 +334,7 @@ def make_plan_editor_node(
                 targets,
                 report,
                 meal_kcal=fixed,
+                user_text=user_text,
             )
             if redo_nutrition
             else _same(plan.nutrition),

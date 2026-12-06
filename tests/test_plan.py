@@ -389,3 +389,36 @@ def test_treat_meal_gets_a_bigger_default() -> None:
     big = plan.model_copy(deep=True)
     big.nutrition.meals[3].kcal = 800
     assert treat_meal_kcal("pizza on friday night", big, []) == {}  # already big enough
+
+
+def test_meal_names_from_the_users_words() -> None:
+    from profe.agents.planner import named_meals
+    from profe.domain import FitnessPlan, MacroResult, NutritionPlan, PlannedMeal, TrainingPlan
+    from profe.planning.generators import same_meal
+
+    macros = compute_macros(
+        MacroInput(
+            sex="female", age=30, height_cm=165, weight_kg=60, activity="light", goal="maintain"
+        )
+    )
+    assert isinstance(macros, MacroResult)
+    meals = [
+        PlannedMeal(name=n, items=[], kcal=500, protein_g=30)
+        for n in ("Breakfast", "Lunch", "Afternoon Snack", "Dinner")
+    ]
+    plan = FitnessPlan(
+        version=1,
+        nutrition=NutritionPlan(macros=macros, meals=meals, tips=[], sources=[]),
+        training=TrainingPlan(split="x", days=[], warmup="x", progression="x", sources=[]),
+    )
+    assert named_meals("i don't like the breaffast or the breakfast", plan) == ["Breakfast"]
+    assert named_meals("swap my snacks", plan) == ["Afternoon Snack"]
+    assert named_meals("change everything except breakfast", plan) == []
+    assert named_meals("more protein please", plan) == []
+
+    def food(*names: str) -> list[FoodItem]:
+        return [FoodItem(food=n, amount="1") for n in names]
+
+    old = food("oatmeal", "protein powder", "banana", "olive oil")
+    assert same_meal(old, food("oats", "chocolate", "protein powder", "banana"))
+    assert not same_meal(old, food("scrambled eggs", "toast", "banana"))
